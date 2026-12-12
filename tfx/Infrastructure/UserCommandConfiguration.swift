@@ -94,14 +94,19 @@ final class UserCommandStore: ObservableObject {
 
     func firstMatchingShortcut(
         for event: NSEvent,
-        selection: [FileItem],
-        currentDirectory: URL,
-        isGitRepository: Bool
-    ) -> UserCommand? {
-        commands.first { command in
-            command.shortcut?.matches(event) == true &&
-                command.matches(selection: selection, isGitRepository: isGitRepository)
+        selection: () -> [FileItem],
+        isGitRepository: @autoclosure () -> Bool
+    ) -> (command: UserCommand, selection: [FileItem])? {
+        // Ordinary navigation keys should never sort the entire selection.
+        var snapshot: [FileItem]?
+        for command in commands where command.shortcut?.matches(event) == true {
+            let items = snapshot ?? selection()
+            if command.matches(selection: items, isGitRepository: command.requireGit && isGitRepository()) {
+                return (command, items)
+            }
+            snapshot = items
         }
+        return nil
     }
 
     func dismissConfigurationError() {

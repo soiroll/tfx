@@ -32,6 +32,7 @@ enum FileBrowserSubfolderSearch {
                 .isHiddenKey,
                 .isSymbolicLinkKey
             ]
+            let resourceKeySet = Set(resourceKeys)
             var currentDepthDirectories = [rootDirectory.standardizedFileURL]
             var nextDepthDirectories: [URL] = []
             var pendingItems: [FileItem] = []
@@ -91,11 +92,10 @@ enum FileBrowserSubfolderSearch {
                             // lookups, localized names) for every
                             // visited file made the walk several
                             // times slower than the disk I/O.
-                            let values = try? url.resourceValues(
-                                forKeys: [.isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey]
-                            )
+                            let values = try? url.resourceValues(forKeys: resourceKeySet)
+                            let fileName = url.lastPathComponent
                             let isHidden = values?.isHidden == true
-                                || url.lastPathComponent.hasPrefix(".")
+                                || fileName.hasPrefix(".")
                             guard showsHiddenFiles || !isHidden else { continue }
 
                             let isDirectory = values?.isDirectory == true
@@ -118,7 +118,7 @@ enum FileBrowserSubfolderSearch {
                             // same name `FileItem` would surface.
                             let matchName = isDirectory
                                 ? FolderDisplayNameCache.shared.displayName(for: url).localizedLowercase
-                                : url.lastPathComponent.localizedLowercase
+                                : fileName.localizedLowercase
                             guard matchName.contains(query) else { continue }
 
                             pendingItems.append(FileItem(url: url))

@@ -23,11 +23,10 @@ final class FilePermissionCache {
     }
 
     /// Pure cache read with no side effects. Matches the
-    /// `FileKindCache.cachedKind(for:)` rationale — used by
+    /// `FileKindCache.cachedKind(forKey:)` rationale — used by
     /// `FileItem.init` to populate `permissionsTextValue` without
     /// dispatching one GCD fill per row at directory-load time.
-    nonisolated func cachedPermissions(for url: URL) -> Int? {
-        let key = NSString(string: url.path)
+    nonisolated func cachedPermissions(forKey key: NSString) -> Int? {
         return cache.object(forKey: key)?.intValue
     }
 
@@ -96,8 +95,7 @@ final class FileKindCache {
     /// flood of "os_unix.c:51044 open(.../DetachedSignatures)"
     /// stderr noise). The metadata-prefetch worker fills the cache
     /// in a single ordered pass instead.
-    nonisolated func cachedKind(for url: URL) -> String? {
-        let key = NSString(string: url.path)
+    nonisolated func cachedKind(forKey key: NSString) -> String? {
         return cache.object(forKey: key) as String?
     }
 

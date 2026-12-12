@@ -13,9 +13,11 @@ final class FileBrowserModel: ObservableObject {
             // lookup can be extended incrementally instead of
             // rehashed from scratch — a full rebuild per batch is
             // O(n²) over a long-running search.
-            if let appendStart = pendingVisibleIndexAppendStart,
-               appendStart <= items.count,
-               items.count - appendStart >= 0 {
+            if let preparedVisibleIndexes {
+                visibleItemIndexLookup = preparedVisibleIndexes
+                self.preparedVisibleIndexes = nil
+            } else if let appendStart = pendingVisibleIndexAppendStart,
+                      appendStart <= items.count {
                 for index in appendStart..<items.count {
                     visibleItemIndexLookup[items[index].id] = index
                 }
@@ -29,6 +31,9 @@ final class FileBrowserModel: ObservableObject {
     /// Set immediately before an append-only assignment to
     /// `items`; consumed (reset to nil) by its `didSet`.
     var pendingVisibleIndexAppendStart: Int?
+
+    /// Installed alongside the matching sorted snapshot in one main-queue turn.
+    var preparedVisibleIndexes: [FileItem.ID: Int]?
 
     /// Throttle state for `refreshGitStatus()` — timestamp of
     /// the last spawned `git status` and the trailing coalesced

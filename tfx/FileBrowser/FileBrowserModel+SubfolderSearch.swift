@@ -82,7 +82,6 @@ extension FileBrowserModel {
         allItemLookup = [:]
         items = []
         clearSelection()
-        refreshPreviewURLs()
         updateAvailableCapacity()
         subfolderSearchDepth = 0
         subfolderSearchProcessedFolderCount = 0
@@ -157,12 +156,9 @@ extension FileBrowserModel {
         // scratch per batch made long searches O(n²) on the main
         // thread. `pendingVisibleIndexAppendStart` tells the
         // `items` didSet to extend the index lookup in place.
-        for item in loadedItems {
-            allItemLookup[item.id] = item
-        }
+        indexLoadedItems(loadedItems)
         pendingVisibleIndexAppendStart = items.count
         items.append(contentsOf: loadedItems)
-        refreshPreviewURLs()
     }
 }
 

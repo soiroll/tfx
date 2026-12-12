@@ -18,15 +18,7 @@ enum FileBrowserDirectoryReader {
             // here; see the deferred fetch below.
             let urls = try FileManager.default.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: [
-                    .isDirectoryKey,
-                    .fileSizeKey,
-                    .contentModificationDateKey,
-                    .creationDateKey,
-                    .isHiddenKey,
-                    .isAliasFileKey,
-                    .tagNamesKey,
-                ],
+                includingPropertiesForKeys: Array(FileItem.resourceKeys),
                 options: [.skipsPackageDescendants]
             )
             // Volume capacity is fetched asynchronously through

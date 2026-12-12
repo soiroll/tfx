@@ -90,7 +90,7 @@ enum GitStatusReader {
         // chunks; that's fine — we'll skip them during iteration.
         var tokens: [Substring] = []
         if let text = String(data: data, encoding: .utf8) {
-            tokens = text.split(separator: "\0", omittingEmptySubsequences: false).map { $0 }
+            tokens = text.split(separator: "\0", omittingEmptySubsequences: false)
         }
 
         var branch: String?
@@ -179,7 +179,7 @@ enum GitStatusReader {
 
         let xy = body.prefix(2)
         let path = body[pathStart...]
-        guard let status = statusFromXY(String(xy)) else { return nil }
+        guard let status = statusFromXY(xy) else { return nil }
         return ParsedEntry(key: pathKey(root: root, relative: String(path)), status: status)
     }
 
@@ -202,7 +202,7 @@ enum GitStatusReader {
 
         let xy = body.prefix(2)
         let path = body[pathStart...]
-        let status = statusFromXY(String(xy)) ?? .renamed
+        let status = statusFromXY(xy) ?? .renamed
         return ParsedEntry(key: pathKey(root: root, relative: String(path)), status: status)
     }
 
@@ -230,11 +230,10 @@ enum GitStatusReader {
     /// single status we display. `.` means "no change for this side".
     /// Index changes (X) and worktree changes (Y) both surface; if
     /// both are set we keep the more noteworthy one.
-    nonisolated private static func statusFromXY(_ xy: String) -> GitFileStatus? {
-        guard xy.count == 2 else { return nil }
-        let chars = Array(xy)
-        let staged = statusFromCode(chars[0])
-        let worktree = statusFromCode(chars[1])
+    nonisolated private static func statusFromXY(_ xy: Substring) -> GitFileStatus? {
+        guard xy.count == 2, let first = xy.first, let last = xy.last else { return nil }
+        let staged = statusFromCode(first)
+        let worktree = statusFromCode(last)
         return GitFileStatus.combine(staged, worktree)
     }
 
@@ -296,24 +295,14 @@ enum GitStatusReader {
         process.environment = env
 
         let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
         do {
             try process.run()
         } catch {
             return nil
-        }
-
-        // Drain stderr CONCURRENTLY with stdout, then discard
-        // (surfacing git stderr would clutter the UI). Reading it
-        // only after stdout hit EOF could deadlock: git blocking
-        // on a full 64 KB stderr pipe never closes stdout.
-        let stderrHandle = stderrPipe.fileHandleForReading
-        DispatchQueue.global(qos: .utility).async {
-            _ = stderrHandle.readDataToEndOfFile()
         }
 
         // Watchdog: a git that never returns (repository on a dead

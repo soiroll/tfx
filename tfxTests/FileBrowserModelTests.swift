@@ -34,6 +34,39 @@ struct FileBrowserModelTests {
     }
 
     @Test
+    func preparedIndexesApplyOnlyToTheirSortedSnapshot() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = FileBrowserModel(initialDirectory: dir)
+        let a = FileItem(url: dir.appendingPathComponent("a.txt"))
+        let b = FileItem(url: dir.appendingPathComponent("b.txt"))
+        model.preparedVisibleIndexes = FileBrowserDirectoryState.visibleItemIndexLookup(for: [b, a])
+        model.items = [b, a]
+        #expect(model.preparedVisibleIndexes == nil)
+        #expect(model.visibleItemIndexLookup == [b.id: 0, a.id: 1])
+
+        model.items = [a]
+        model.pendingVisibleIndexAppendStart = 1
+        model.items.append(b)
+        #expect(model.visibleItemIndexLookup == [a.id: 0, b.id: 1])
+    }
+
+    @Test
+    func pendingSelectionGetsPreviewWhenItsBatchArrives() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = FileBrowserModel(initialDirectory: dir)
+        let selected = FileItem(url: dir.appendingPathComponent("selected.txt"))
+        let other = FileItem(url: dir.appendingPathComponent("other.txt"))
+        model.select(selected)
+        model.indexLoadedItems([other])
+        #expect(model.previewURLs.isEmpty)
+        model.indexLoadedItems([selected])
+        #expect(model.previewURLs == [selected.url])
+        #expect(model.allItemLookup.count == 2)
+    }
+
+    @Test
     func navigateRecordsHistory() throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()

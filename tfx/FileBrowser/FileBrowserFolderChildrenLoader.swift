@@ -13,10 +13,10 @@ extension FileBrowserFolderSupport {
             )
 
             var childFolders: [(url: URL, sortName: String)] = []
-            childFolders.reserveCapacity(children.count)
+            let classificationKeys: Set<URLResourceKey> = [.isDirectoryKey, .isAliasFileKey]
 
             for child in children {
-                let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isAliasFileKey])
+                let values = try? child.resourceValues(forKeys: classificationKeys)
                 // Only aliases need the `directoryURLForNavigation`
                 // rescue (it resolves the alias and stats the
                 // target). Running it for every plain file adds one
@@ -36,11 +36,8 @@ extension FileBrowserFolderSupport {
                 ))
             }
 
-            let result = childFolders
-                .sorted {
-                    $0.sortName < $1.sortName
-                }
-                .map(\.url)
+            childFolders.sort { $0.sortName < $1.sortName }
+            let result = childFolders.map(\.url)
             PerformanceTrace.log("folder-children", startedAt: loadStart, detail: "\(result.count) folders \(url.path)")
             return result
         } catch {

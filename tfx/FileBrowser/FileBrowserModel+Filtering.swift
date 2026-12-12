@@ -39,6 +39,8 @@ extension FileBrowserModel {
                 sortAscending: ascending,
                 cancellation: cancellation
             ) else { return }
+            let indexes = FileBrowserDirectoryState.visibleItemIndexLookup(for: filteredItems)
+            guard !cancellation.isCancelled else { return }
 
             DispatchQueue.main.async {
                 guard
@@ -49,6 +51,7 @@ extension FileBrowserModel {
                     return
                 }
 
+                self.preparedVisibleIndexes = indexes
                 self.items = filteredItems
                 self.applyPendingFileSelectionIfVisible()
                 if pruneAfterUpdate {

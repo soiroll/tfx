@@ -131,13 +131,19 @@ struct FileItem: Identifiable, Hashable {
         hasher.combine(url)
     }
 
+    nonisolated static let resourceKeys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isHiddenKey, .isAliasFileKey, .fileSizeKey,
+        .contentModificationDateKey, .creationDateKey, .tagNamesKey
+    ]
+
     nonisolated init(url: URL) {
         self.url = url
         self.standardizedID = url.standardizedFileURL
 
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isHiddenKey, .isAliasFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey, .tagNamesKey])
+        let values = try? url.resourceValues(forKeys: Self.resourceKeys)
         isDirectory = Self.isDirectoryOrDirectorySymlink(url, values: values)
-        isHidden = values?.isHidden == true || url.lastPathComponent.hasPrefix(".")
+        let fileName = url.lastPathComponent
+        isHidden = values?.isHidden == true || fileName.hasPrefix(".")
         size = Int64(values?.fileSize ?? 0)
         modified = values?.contentModificationDate
         created = values?.creationDate
@@ -147,7 +153,7 @@ struct FileItem: Identifiable, Hashable {
         // string after a relatively expensive locale-aware lookup — skip it
         // entirely there. Especially impactful on network volumes where
         // each `displayName` call costs a round trip.
-        let fallbackName = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+        let fallbackName = fileName.isEmpty ? url.path : fileName
         if isDirectory {
             let localizedName = FolderDisplayNameCache.shared.displayName(for: url)
             nameValue = localizedName.isEmpty ? fallbackName : localizedName
@@ -170,12 +176,13 @@ struct FileItem: Identifiable, Hashable {
         // cache; once warm, subsequent navigations into the same
         // directory pick up the localized type / numeric
         // permissions snapshot here.
-        if let cachedKind = FileKindCache.shared.cachedKind(for: url), !cachedKind.isEmpty {
+        let cacheKey = NSString(string: url.path)
+        if let cachedKind = FileKindCache.shared.cachedKind(forKey: cacheKey), !cachedKind.isEmpty {
             kindTextValue = cachedKind
         } else {
             kindTextValue = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
         }
-        if let permissions = FilePermissionCache.shared.cachedPermissions(for: url) {
+        if let permissions = FilePermissionCache.shared.cachedPermissions(forKey: cacheKey) {
             permissionsTextValue = String(format: "%03o", permissions)
         } else {
             permissionsTextValue = "-"

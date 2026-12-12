@@ -8,6 +8,7 @@ extension FileBrowserModel {
     }
 
     func cutSelectedItems() {
+        let selectedItems = self.selectedItems
         guard !selectedItems.contains(where: { ZipArchiveBrowser.canCopyFromArchive($0.url) }) else {
             setInternalClipboard(FileBrowserClipboardActions.clipboard(for: selectedItems, operation: .copy))
             return

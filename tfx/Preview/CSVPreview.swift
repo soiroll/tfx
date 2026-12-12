@@ -118,7 +118,12 @@ struct CSVPreview: View {
             case let .success(text):
                 // Parse one row past the render cap so a footer
                 // can say the preview is truncated.
-                var parsed = CSVParser.parse(text, delimiter: delimiter, maxRows: Self.maxPreviewRows + 1)
+                var parsed = CSVParser.parse(
+                    text,
+                    delimiter: delimiter,
+                    maxRows: Self.maxPreviewRows + 1,
+                    maxColumns: Self.maxPreviewColumns
+                )
                 let truncated = parsed.count > Self.maxPreviewRows
                 if truncated {
                     parsed.removeLast(parsed.count - Self.maxPreviewRows)
@@ -147,11 +152,26 @@ enum CSVParser {
     /// complete — the preview renders a bounded table, so
     /// parsing every row of a 50 MB dump is wasted work.
     /// Pass nil for a full parse.
-    static func parse(_ text: String, delimiter: Character, maxRows: Int? = nil) -> [[String]] {
+    static func parse(
+        _ text: String,
+        delimiter: Character,
+        maxRows: Int? = nil,
+        maxColumns: Int = .max
+    ) -> [[String]] {
+        guard maxColumns > 0 else { return [] }
         var rows: [[String]] = []
         var current: [String] = []
         var field = ""
         var inQuotes = false
+
+        // Continue tracking quotes past the visible columns so embedded
+        // newlines cannot turn a discarded field into another row.
+        func finishField() {
+            if current.count < maxColumns {
+                current.append(field)
+                field = ""
+            }
+        }
 
         // Iterate the string directly instead of materializing
         // `Array(text)` first: one Character costs 16 bytes, so
@@ -174,12 +194,12 @@ enum CSVParser {
                 if c == "\"" {
                     let lookahead = nextCharacter()
                     if lookahead == "\"" {
-                        field.append("\"")
+                        if current.count < maxColumns { field.append("\"") }
                         continue
                     }
                     inQuotes = false
                     pending = lookahead
-                } else {
+                } else if current.count < maxColumns {
                     field.append(c)
                 }
             } else {
@@ -187,28 +207,26 @@ enum CSVParser {
                 case "\"":
                     inQuotes = true
                 case delimiter:
-                    current.append(field)
-                    field = ""
+                    finishField()
                 case "\n", "\r", "\r\n":
                     // Swift collapses `\r\n` into a single grapheme cluster
                     // when iterating Character-by-Character, so an explicit
                     // CRLF case is required in addition to the lone LF / CR
                     // cases above. No manual lookahead is needed.
-                    current.append(field)
+                    finishField()
                     rows.append(current)
                     current = []
-                    field = ""
                     if let maxRows, rows.count >= maxRows {
                         return rows
                     }
                 default:
-                    field.append(c)
+                    if current.count < maxColumns { field.append(c) }
                 }
             }
         }
 
         if !field.isEmpty || !current.isEmpty {
-            current.append(field)
+            finishField()
             rows.append(current)
         }
         return rows

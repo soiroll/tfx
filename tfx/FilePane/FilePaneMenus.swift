@@ -49,19 +49,23 @@ struct FileItemContextMenu: View {
 
         Divider()
 
-        UserCommandMenuItems(
-            model: model,
-            selection: model.selectedItems.isEmpty ? [item] : model.selectedItems,
-            activate: activate,
-            executeUserCommand: executeUserCommand
-        )
-
-        if !userCommandStore.matchingCommands(
-            selection: model.selectedItems.isEmpty ? [item] : model.selectedItems,
-            currentDirectory: model.currentDirectory,
-            isGitRepository: model.isCurrentDirectoryGitRepository
-        ).isEmpty {
-            Divider()
+        if !userCommandStore.commands.isEmpty {
+            let selected = model.selectedItems
+            let selection = selected.isEmpty ? [item] : selected
+            let commands = userCommandStore.matchingCommands(
+                selection: selection,
+                currentDirectory: model.currentDirectory,
+                isGitRepository: model.isCurrentDirectoryGitRepository
+            )
+            if !commands.isEmpty {
+                UserCommandMenuItems(
+                    commands: commands,
+                    selection: selection,
+                    activate: activate,
+                    executeUserCommand: executeUserCommand
+                )
+                Divider()
+            }
         }
 
         Button("Move to Trash") {
@@ -209,7 +213,7 @@ struct EmptyFileAreaContextMenu: View {
         )
         if !currentCommands.isEmpty {
             UserCommandMenuItems(
-                model: model,
+                commands: currentCommands,
                 selection: [],
                 activate: activate,
                 executeUserCommand: executeUserCommand
@@ -291,14 +295,13 @@ struct EmptyFileAreaContextMenu: View {
 }
 
 private struct UserCommandMenuItems: View {
-    @ObservedObject var model: FileBrowserModel
+    let commands: [UserCommand]
     let selection: [FileItem]
     let activate: () -> Void
     let executeUserCommand: (UserCommand, [FileItem]) -> Void
-    @EnvironmentObject private var userCommandStore: UserCommandStore
 
     var body: some View {
-        ForEach(matchingCommands) { command in
+        ForEach(commands) { command in
             if let shortcut = command.shortcut {
                 Button {
                     activate()
@@ -321,14 +324,6 @@ private struct UserCommandMenuItems: View {
     @ViewBuilder
     private func commandLabel(_ command: UserCommand) -> some View {
         Label(command.name, systemImage: command.terminal ? "terminal" : "play")
-    }
-
-    private var matchingCommands: [UserCommand] {
-        userCommandStore.matchingCommands(
-            selection: selection,
-            currentDirectory: model.currentDirectory,
-            isGitRepository: model.isCurrentDirectoryGitRepository
-        )
     }
 }
 

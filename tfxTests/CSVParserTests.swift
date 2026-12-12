@@ -59,6 +59,24 @@ struct CSVParserTests {
     }
 
     @Test
+    func columnCapSkipsQuotedNewlinesAndEscapesWithoutLosingRowBoundaries() {
+        let text = "a,,\"hidden\r\n\"\"quote\"\"\",extra\r\nb,c,d\r\ne,f,g"
+        let rows = CSVParser.parse(text, delimiter: ",", maxColumns: 2)
+        #expect(rows == [["a", ""], ["b", "c"], ["e", "f"]])
+        let limited = CSVParser.parse(text, delimiter: ",", maxRows: 2, maxColumns: 1)
+        #expect(limited == [["a"], ["b"]])
+    }
+
+    @Test
+    func wideTSVRetainsOnlyVisibleFields() {
+        let text = "first" + String(repeating: "\t", count: 100_000)
+        let rows = CSVParser.parse(text, delimiter: "\t", maxColumns: 100)
+        #expect(rows.count == 1)
+        #expect(rows.first?.count == 100)
+        #expect(rows.first?.first == "first")
+    }
+
+    @Test
     func tabDelimiter() {
         let rows = CSVParser.parse("a\tb\tc", delimiter: "\t")
         #expect(rows == [["a", "b", "c"]])

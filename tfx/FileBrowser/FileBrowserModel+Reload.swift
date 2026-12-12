@@ -159,7 +159,9 @@ extension FileBrowserModel {
                 self.appendLoadedDirectoryItems(batch, pruneAfterUpdate: isFinalBatch)
                 // First items have landed (or the load completed with
                 // zero items) — drop the "Loading…" hint.
-                self.isLoadingDirectory = false
+                if self.isLoadingDirectory {
+                    self.isLoadingDirectory = false
+                }
                 if isFinalBatch {
                     self.lastLoadedDirectory = directory
                 }
@@ -180,10 +182,7 @@ extension FileBrowserModel {
             // whole lookup: a full rebuild per chunk is O(n²) over
             // the load and visibly stalls the main thread on
             // directories with tens of thousands of entries.
-            for item in loadedItems {
-                allItemLookup[item.id] = item
-            }
-            refreshPreviewURLs()
+            indexLoadedItems(loadedItems)
         }
 
         if pruneAfterUpdate {
@@ -193,13 +192,27 @@ extension FileBrowserModel {
         }
     }
 
+    func indexLoadedItems(_ loadedItems: [FileItem]) {
+        let selection = selectedItemIDs
+        var affectsSelection = false
+        for item in loadedItems {
+            allItemLookup[item.id] = item
+            if !affectsSelection && !selection.isEmpty && selection.contains(item.id) {
+                affectsSelection = true
+            }
+        }
+        if affectsSelection {
+            refreshPreviewURLs()
+        }
+    }
+
     /// Atomically swap in the newly loaded listing for a same-directory
     /// reload. Until this runs, the existing `items` array remains on screen,
     /// so SwiftUI animates from the old listing to the new one without
     /// flashing an empty pane.
     private func commitPreservedReload(directory: URL) {
         let loadedItems = pendingLoadAccumulator
-        pendingLoadAccumulator.removeAll(keepingCapacity: true)
+        pendingLoadAccumulator = []
 
         allItems = loadedItems
         allItemLookup = FileBrowserDirectoryState.itemLookup(for: allItems)

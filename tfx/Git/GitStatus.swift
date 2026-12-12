@@ -82,7 +82,7 @@ struct GitRepositoryStatus {
 
     nonisolated static func normalize(_ path: String) -> String {
         var trimmed = path
-        while trimmed.count > 1 && trimmed.hasSuffix("/") {
+        while trimmed.hasSuffix("/") && trimmed != "/" {
             trimmed.removeLast()
         }
         return trimmed

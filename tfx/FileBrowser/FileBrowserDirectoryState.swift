@@ -21,7 +21,7 @@ enum FileBrowserDirectoryState {
         return lookup
     }
 
-    static func visibleItemIndexLookup(for items: [FileItem]) -> [FileItem.ID: Int] {
+    nonisolated static func visibleItemIndexLookup(for items: [FileItem]) -> [FileItem.ID: Int] {
         var lookup: [FileItem.ID: Int] = [:]
         lookup.reserveCapacity(items.count)
         for (index, item) in items.enumerated() {
@@ -31,11 +31,17 @@ enum FileBrowserDirectoryState {
     }
 
     static func selectedItems(from selectedItemIDs: Set<FileItem.ID>, lookup: [FileItem.ID: FileItem]) -> [FileItem] {
-        selectedItemIDs
-            .compactMap { lookup[$0] }
-            .sorted {
-                $0.url.path < $1.url.path
-            }
+        if selectedItemIDs.count <= 1 {
+            return selectedItemIDs.compactMap { lookup[$0] }
+        }
+        // Sort compact keys rather than moving whole FileItems and
+        // converting both URLs to paths on each comparison.
+        var keys = selectedItemIDs.compactMap { id -> (id: URL, path: String)? in
+            guard let item = lookup[id] else { return nil }
+            return (id, item.url.path)
+        }
+        keys.sort { $0.path < $1.path }
+        return keys.compactMap { lookup[$0.id] }
     }
 
     static func selectedVisibleItems(
@@ -63,27 +69,23 @@ enum FileBrowserDirectoryState {
         selectedItemIDs: Set<FileItem.ID>,
         allItemLookup: [FileItem.ID: FileItem]
     ) -> [URL] {
-        if isParentDirectorySelected {
+        if isParentDirectorySelected || selectedItemIDs.isEmpty {
             return []
         }
 
-        return selectedItemIDs
-            .compactMap { id -> URL? in
-                guard let item = allItemLookup[id], !item.isDirectory else {
-                    return nil
-                }
-                return item.url
-            }
-            .map { url in
-                if ZipArchiveBrowser.canCopyFromArchive(url),
-                   let materializedURL = try? ZipArchiveBrowser.materializedURL(for: url) {
-                    return materializedURL
-                }
-                return url
-            }
-            .sorted {
-                $0.path < $1.path
-            }
+        func previewURL(for id: URL) -> URL? {
+            guard let item = allItemLookup[id], !item.isDirectory else { return nil }
+            return (try? ZipArchiveBrowser.materializedURL(for: item.url)) ?? item.url
+        }
+        if selectedItemIDs.count == 1 {
+            return selectedItemIDs.compactMap { previewURL(for: $0) }
+        }
+        var previews = selectedItemIDs.compactMap { id -> (url: URL, path: String)? in
+            guard let url = previewURL(for: id) else { return nil }
+            return (url, url.path)
+        }
+        previews.sort { $0.path < $1.path }
+        return previews.map(\.url)
     }
 
     static func applyingCurrentDirectoryChanges(

@@ -95,13 +95,12 @@ extension TerminalFileManagerView {
     }
 
     private func handleConfiguredShortcut(_ event: NSEvent) -> Bool {
-        if let command = userCommandStore.firstMatchingShortcut(
+        if let match = userCommandStore.firstMatchingShortcut(
             for: event,
-            selection: activeModel.selectedItems,
-            currentDirectory: activeModel.currentDirectory,
+            selection: { activeModel.selectedItems },
             isGitRepository: activeModel.isCurrentDirectoryGitRepository
         ) {
-            executeUserCommand(command, selection: activeModel.selectedItems, in: activeModel)
+            executeUserCommand(match.command, selection: match.selection, in: activeModel)
             return true
         }
 

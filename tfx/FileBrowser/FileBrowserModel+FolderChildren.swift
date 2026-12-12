@@ -54,12 +54,13 @@ extension FileBrowserModel {
         // Bump the generation so an in-flight background load
         // for the same key can't overwrite this fresher listing.
         folderChildrenLoadGenerations[key] = (folderChildrenLoadGenerations[key] ?? 0) + 1
-        let children = allItems
-            .filter { $0.isDirectory && (showHiddenFiles || !$0.isHidden) }
-            .map { (url: $0.url, sortName: $0.searchName) }
-            .sorted { $0.sortName < $1.sortName }
-            .map(\.url)
-        folderChildrenCache[key] = children
+        let includeHidden = showHiddenFiles
+        var folders = allItems.compactMap { item -> (url: URL, sortName: String)? in
+            guard item.isDirectory && (includeHidden || !item.isHidden) else { return nil }
+            return (item.url, item.searchName)
+        }
+        folders.sort { $0.sortName < $1.sortName }
+        folderChildrenCache[key] = folders.map(\.url)
         pruneFolderChildrenCacheIfNeeded()
     }
 
