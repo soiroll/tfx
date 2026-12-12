@@ -1,0 +1,3 @@
+# Codex local runtime reports/state
+.agent-reports/
+.codex-preset-backups/
