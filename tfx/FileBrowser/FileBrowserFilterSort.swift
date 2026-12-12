@@ -2,6 +2,10 @@
 import Foundation
 
 enum FileBrowserFilterSort {
+    private enum SortError: Error {
+        case cancelled
+    }
+
     nonisolated static func filteredAndSortedItems(
         _ sourceItems: [FileItem],
         query: String,
@@ -11,33 +15,46 @@ enum FileBrowserFilterSort {
         cancellation: FilterSortCancellation
     ) -> [FileItem]? {
         let filterStart = PerformanceTrace.now()
-        var filteredItems: [FileItem] = []
-        filteredItems.reserveCapacity(sourceItems.count)
+        guard !cancellation.isCancelled else { return nil }
+        var filteredItems = sourceItems
+        if !showsHiddenFiles || !query.isEmpty {
+            filteredItems = []
+            // Search results can be much smaller than the directory.
+            if query.isEmpty {
+                filteredItems.reserveCapacity(sourceItems.count)
+            }
 
-        for (index, item) in sourceItems.enumerated() {
-            if index.isMultiple(of: 256), cancellation.isCancelled {
+            for (index, item) in sourceItems.enumerated() {
+                if index.isMultiple(of: 256), cancellation.isCancelled {
+                    return nil
+                }
+                if (showsHiddenFiles || !item.isHidden)
+                    && (query.isEmpty || item.searchName.contains(query)) {
+                    filteredItems.append(item)
+                }
+            }
+        }
+
+        guard !cancellation.isCancelled else { return nil }
+        if filteredItems.count > 1 {
+            var comparisonsUntilCheck = 256
+            do {
+                try filteredItems.sort { lhs, rhs in
+                    comparisonsUntilCheck -= 1
+                    if comparisonsUntilCheck == 0 {
+                        guard !cancellation.isCancelled else { throw SortError.cancelled }
+                        comparisonsUntilCheck = 256
+                    }
+                    return compareForSort(lhs, rhs, sortKey: sortKey, sortAscending: sortAscending)
+                }
+            } catch {
                 return nil
             }
-
-            if (showsHiddenFiles || !item.isHidden)
-                && (query.isEmpty || item.searchName.contains(query)) {
-                filteredItems.append(item)
-            }
         }
 
         guard !cancellation.isCancelled else { return nil }
-        guard filteredItems.count > 1 else {
-            PerformanceTrace.log("filter-sort", startedAt: filterStart, detail: "\(sourceItems.count)->\(filteredItems.count) items \(sortKey.rawValue)")
-            return filteredItems
-        }
-
-        let sortedItems = filteredItems.sorted { lhs, rhs in
-            compareForSort(lhs, rhs, sortKey: sortKey, sortAscending: sortAscending)
-        }
-
-        guard !cancellation.isCancelled else { return nil }
-        PerformanceTrace.log("filter-sort", startedAt: filterStart, detail: "\(sourceItems.count)->\(sortedItems.count) items \(sortKey.rawValue)")
-        return sortedItems
+        PerformanceTrace.log("filter-sort", startedAt: filterStart, detail: "\(sourceItems.count)->\(filteredItems.count) items \(sortKey.rawValue)")
+        return filteredItems
     }
 
     nonisolated private static func compareForSort(

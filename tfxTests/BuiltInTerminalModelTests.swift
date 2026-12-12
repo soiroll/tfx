@@ -24,6 +24,22 @@ struct BuiltInTerminalModelTests {
         #expect(model.commandText == "cat '/tmp/a file.txt' '/tmp/it'\\''s.txt'")
     }
 
+    @Test(arguments: [5_100, 10_500])
+    func transcriptKeepsCursorRelativeToRetainedRowsAfterTrimming(lineCount: Int) {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        model.reportStartupError(String(repeating: "old\n", count: lineCount))
+        model.reportStartupError("\u{001B}[1;1Hretained")
+
+        let rows = model.transcript.components(separatedBy: "\n")
+        #expect(rows.count == 5_000)
+        #expect(rows.first == "retained")
+        #expect(rows.last == "")
+        #expect(model.displayTranscript.hasPrefix("retained\n▌"))
+
+        model.reportStartupError("\u{001B}[2Jreset")
+        #expect(model.transcript == "reset\n")
+    }
+
     @Test
     func submitCommandStreamsPTYOutput() async throws {
         let model = BuiltInTerminalModel(

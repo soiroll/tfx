@@ -118,17 +118,12 @@ extension FileBrowserModel {
     /// stays at the single character so every further press keeps
     /// cycling.
     private func selectNextTypeAheadMatch(prefix: String) {
-        let matchIndices = items.indices.filter { items[$0].searchName.hasPrefix(prefix) }
-        guard !matchIndices.isEmpty else { return }
-
-        let currentIndex = primarySelectedItemID.flatMap { id in
-            items.firstIndex { $0.id == id }
-        }
-        if let currentIndex,
-           let nextIndex = matchIndices.first(where: { $0 > currentIndex }) {
-            select(items[nextIndex])
-        } else {
-            select(items[matchIndices[0]])
+        let nextStart = primarySelectedItemID.flatMap { visibleItemIndexLookup[$0] }
+            .map { $0 + 1 } ?? items.startIndex
+        let next = items[nextStart...].first { $0.searchName.hasPrefix(prefix) }
+            ?? items[..<nextStart].first { $0.searchName.hasPrefix(prefix) }
+        if let next {
+            select(next)
         }
     }
 

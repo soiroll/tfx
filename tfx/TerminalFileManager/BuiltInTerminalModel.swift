@@ -428,6 +428,7 @@ private struct TerminalOutputDecoder {
     /// Strings are materialized only in `renderedText()` /
     /// `renderedTextWithCursor()`.
     private var lines: [[UnicodeScalar]] = [[]]
+    private var firstVisibleRow = 0
     private var cursorRow = 0
     private var cursorColumn = 0
 
@@ -448,6 +449,7 @@ private struct TerminalOutputDecoder {
         if lines.isEmpty {
             lines = [[]]
         }
+        firstVisibleRow = 0
         cursorRow = lines.count - 1
         cursorColumn = lines[cursorRow].count
         state = .normal
@@ -462,24 +464,35 @@ private struct TerminalOutputDecoder {
     }
 
     func renderedText() -> String {
-        lines.lazy
+        lines[firstVisibleRow...].lazy
             .map { String(String.UnicodeScalarView($0)) }
             .joined(separator: "\n")
     }
 
     private mutating func trimExcessLines() {
-        let excess = lines.count - Self.maxLines
+        let excess = lines.count - firstVisibleRow - Self.maxLines
         guard excess > 0 else { return }
-        lines.removeFirst(excess)
-        cursorRow = max(0, cursorRow - excess)
+        let nextFirstRow = firstVisibleRow + excess
+        // Release discarded row contents immediately. Shift live rows only
+        // after a full scrollback's worth of slots has been discarded.
+        for row in firstVisibleRow..<nextFirstRow {
+            lines[row] = []
+        }
+        firstVisibleRow = nextFirstRow
+        cursorRow = max(firstVisibleRow, cursorRow)
+        if firstVisibleRow >= Self.maxLines {
+            lines.removeFirst(firstVisibleRow)
+            cursorRow -= firstVisibleRow
+            firstVisibleRow = 0
+        }
     }
 
     func renderedTextWithCursor() -> String {
         var displayLines = lines
-        let row = max(0, min(cursorRow, displayLines.count - 1))
+        let row = max(firstVisibleRow, min(cursorRow, displayLines.count - 1))
         let column = max(0, min(cursorColumn, displayLines[row].count))
         displayLines[row].insert("▌", at: column)
-        return displayLines.lazy
+        return displayLines[firstVisibleRow...].lazy
             .map { String(String.UnicodeScalarView($0)) }
             .joined(separator: "\n")
     }
@@ -552,7 +565,7 @@ private struct TerminalOutputDecoder {
         let parameters = csiParameters()
         switch final {
         case "A":
-            cursorRow = max(0, cursorRow - parameter(at: 0, defaultValue: 1, parameters: parameters))
+            cursorRow = max(firstVisibleRow, cursorRow - parameter(at: 0, defaultValue: 1, parameters: parameters))
         case "B":
             cursorRow += parameter(at: 0, defaultValue: 1, parameters: parameters)
             ensureCursorPosition()
@@ -565,7 +578,7 @@ private struct TerminalOutputDecoder {
             cursorColumn = max(0, parameter(at: 0, defaultValue: 1, parameters: parameters) - 1)
             ensureCursorPosition()
         case "H", "f":
-            cursorRow = max(0, parameter(at: 0, defaultValue: 1, parameters: parameters) - 1)
+            cursorRow = firstVisibleRow + parameter(at: 0, defaultValue: 1, parameters: parameters) - 1
             cursorColumn = max(0, parameter(at: 1, defaultValue: 1, parameters: parameters) - 1)
             ensureCursorPosition()
         case "J":
@@ -602,6 +615,7 @@ private struct TerminalOutputDecoder {
         switch mode {
         case 2, 3:
             lines = [[]]
+            firstVisibleRow = 0
             cursorRow = 0
             cursorColumn = 0
         default:

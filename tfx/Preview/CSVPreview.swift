@@ -54,10 +54,12 @@ struct CSVPreview: View {
     }
 
     private var tableView: some View {
-        let columnCount = min(rows.map(\.count).max() ?? 0, Self.maxPreviewColumns)
+        let rows = self.rows
+        let columnCount = min(rows.lazy.map(\.count).max() ?? 0, Self.maxPreviewColumns)
         return ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                ForEach(rows.indices, id: \.self) { rowIndex in
+                    let row = rows[rowIndex]
                     HStack(spacing: 0) {
                         ForEach(0..<columnCount, id: \.self) { columnIndex in
                             let cell = columnIndex < row.count ? row[columnIndex] : ""

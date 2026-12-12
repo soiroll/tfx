@@ -13,12 +13,12 @@ extension FileBrowserModel {
     }
 
     func applyFiltersAndSortImmediately() {
-        filterWorkItem?.cancel()
-        filterWorkItem = nil
         applyFiltersAndSortAsync(pruneAfterUpdate: true)
     }
 
     func applyFiltersAndSortAsync(pruneAfterUpdate: Bool) {
+        filterWorkItem?.cancel()
+        filterWorkItem = nil
         filterGeneration += 1
         let generation = filterGeneration
         filterSortCancellation?.cancel()
@@ -31,21 +31,20 @@ extension FileBrowserModel {
         let ascending = sortAscending
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let filteredItems = FileBrowserFilterSort.filteredAndSortedItems(
+            guard let filteredItems = FileBrowserFilterSort.filteredAndSortedItems(
                 sourceItems,
                 query: query,
                 showsHiddenFiles: showsHiddenFiles,
                 sortKey: key,
                 sortAscending: ascending,
                 cancellation: cancellation
-            )
+            ) else { return }
 
             DispatchQueue.main.async {
                 guard
                     let self,
                     self.filterGeneration == generation,
-                    !cancellation.isCancelled,
-                    let filteredItems
+                    !cancellation.isCancelled
                 else {
                     return
                 }

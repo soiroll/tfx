@@ -8,6 +8,15 @@ enum MarkdownInlineHTML {
     /// MB file and blow up the rendered document / memory.
     static let maxEmbeddedImageBytes = 25 * 1024 * 1024
 
+    private static let linkedImagePattern = try? NSRegularExpression(
+        pattern: #"\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)"#
+    )
+    private static let imagePattern = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#)
+    private static let linkPattern = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\(([^)]+)\)"#)
+    nonisolated private static let externalImagePattern = try? NSRegularExpression(
+        pattern: #"!\[[^\]]*\]\(([^)]+)\)"#
+    )
+
     static func inlineHTML(_ text: String, baseDirectory: URL? = nil) -> String {
         var html = escapeHTML(text)
         html = html.replacingOccurrences(of: #"`([^`]+)`"#, with: "<code>$1</code>", options: .regularExpression)
@@ -23,16 +32,13 @@ enum MarkdownInlineHTML {
     /// `[![Rust](https://img.shields.io/...)](https://www.rust-lang.org/)`
     /// before normal link rewriting sees the inner image syntax.
     private static func rewriteLinkedImages(in html: String, baseDirectory: URL?) -> String {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)"#
-        ) else {
-            return html
-        }
+        guard let regex = linkedImagePattern else { return html }
         let nsHTML = html as NSString
         let matches = regex.matches(
             in: html,
             range: NSRange(location: 0, length: nsHTML.length)
         )
+        guard !matches.isEmpty else { return html }
 
         let result = nsHTML.mutableCopy() as! NSMutableString
         for match in matches.reversed() {
@@ -53,16 +59,13 @@ enum MarkdownInlineHTML {
     }
 
     private static func rewriteImages(in html: String, baseDirectory: URL?) -> String {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#
-        ) else {
-            return html
-        }
+        guard let regex = imagePattern else { return html }
         let nsHTML = html as NSString
         let matches = regex.matches(
             in: html,
             range: NSRange(location: 0, length: nsHTML.length)
         )
+        guard !matches.isEmpty else { return html }
 
         let result = nsHTML.mutableCopy() as! NSMutableString
         for match in matches.reversed() {
@@ -198,16 +201,13 @@ enum MarkdownInlineHTML {
     /// can't use an `&quot;` in the URL to break out of the `href`
     /// attribute when WKWebView HTML-decodes the entity at parse time.
     private static func rewriteLinks(in html: String) -> String {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"\[([^\]]+)\]\(([^)]+)\)"#
-        ) else {
-            return html
-        }
+        guard let regex = linkPattern else { return html }
         let nsHTML = html as NSString
         let matches = regex.matches(
             in: html,
             range: NSRange(location: 0, length: nsHTML.length)
         )
+        guard !matches.isEmpty else { return html }
 
         // Build the output by walking matches in reverse so the
         // ranges captured by NSRegularExpression stay valid even as
@@ -273,11 +273,7 @@ enum MarkdownInlineHTML {
     /// rewrites, so it also catches the inner image of a linked-image
     /// badge `[![alt](imgURL)](linkURL)`.
     nonisolated static func containsExternalImageReference(in markdown: String) -> Bool {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"!\[[^\]]*\]\(([^)]+)\)"#
-        ) else {
-            return false
-        }
+        guard let regex = externalImagePattern else { return false }
         let nsMarkdown = markdown as NSString
         let matches = regex.matches(
             in: markdown,
