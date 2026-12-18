@@ -228,6 +228,11 @@ enum SafeFileCopier {
         to destination: URL,
         progress: Progress
     ) throws {
+        // Coordination itself can block on a FIFO, before the accessor runs.
+        var metadata = stat()
+        guard lstat(source.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: source.path])
+        }
         var coordinationError: NSError?
         var inner: Error?
 
@@ -259,13 +264,13 @@ enum SafeFileCopier {
         to destination: URL,
         progress: Progress
     ) throws {
-        // FIFOs, sockets and device nodes cannot be chunk-copied:
-        // reading a FIFO with no writer blocks forever, hanging
-        // the whole operation with no way to cancel. Fail the whole copy so a move retains its source.
-        let sourceValues = try source.resourceValues(forKeys: [.isRegularFileKey])
-        guard sourceValues.isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
-
-        let input = try FileHandle(forReadingFrom: source)
+        let descriptor = Darwin.open(source.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadUnknown)
+        }
         defer { try? input.close() }
 
         // `O_EXCL` makes creation fail if the destination already
