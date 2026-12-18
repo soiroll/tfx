@@ -502,8 +502,8 @@ External Markdown image modes:
 
 | Mode | Behavior |
 | --- | --- |
-| `button` | Block external `https:` images until the user presses the load-images button for the current preview. |
-| `always` | Load external `https:` images immediately. |
+| `button` | Load local raster images inside the document directory within a size budget. Require the load-images button for remote or out-of-directory images. |
+| `always` | Legacy value, now treated as `button`. |
 | `never` | Always block external images. |
 
 ### `[[commands]]`

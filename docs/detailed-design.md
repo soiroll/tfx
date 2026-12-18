@@ -405,8 +405,9 @@ Preview behavior is configurable through `config.toml` without replacing the
 preview implementation. `[preview].default` applies to extensions with no
 explicit override, and `[preview.extensions]` can force selected extensions to
 the rendered pipeline, raw text, no content preview, or normal automatic
-selection. Markdown external images default to button-gated loading; `always`
-and `never` are available for users who prefer predictable loading behavior.
+selection. Markdown local images inside the document directory are subject to
+shared byte and pixel budgets. External images require explicit approval (the
+legacy `always` setting behaves like `button`), and `never` blocks them.
 
 Future Markdown extensions will cover ruby text, math rendering, Mermaid
 diagrams, custom syntax, and CSS customization.

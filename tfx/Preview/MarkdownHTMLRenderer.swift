@@ -20,13 +20,18 @@ enum MarkdownHTMLRenderer {
         cancellation: PreviewLoadCancellation
     ) -> String? {
         guard !cancellation.isCancelled else { return nil }
-        guard let body = markdownToHTML(markdown, baseDirectory: baseDirectory, cancellation: cancellation) else { return nil }
+        // HTML rendering may expand text greatly; raw source remains available.
+        guard markdown.utf8.count <= 4 * 1024 * 1024 else {
+            return MarkdownHTMLDocument.document(body: "<p>Document too large for rendered preview. Use source view.</p>", allowsExternalImages: false)
+        }
+        let budget = MarkdownInlineHTML.ImageBudget(allowsExternalImages: allowsExternalImages)
+        guard let body = markdownToHTML(markdown, baseDirectory: baseDirectory, budget: budget, cancellation: cancellation) else { return nil }
         guard !cancellation.isCancelled else { return nil }
 
         return MarkdownHTMLDocument.document(body: body, allowsExternalImages: allowsExternalImages)
     }
 
-    private static func markdownToHTML(_ markdown: String, baseDirectory: URL?, cancellation: PreviewLoadCancellation) -> String? {
+    private static func markdownToHTML(_ markdown: String, baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget, cancellation: PreviewLoadCancellation) -> String? {
         var html: [String] = []
         var paragraph: [String] = []
         var listItems: [String] = []
@@ -37,7 +42,7 @@ enum MarkdownHTMLRenderer {
         func flushParagraph() {
             guard !cancellation.isCancelled else { return }
             guard !paragraph.isEmpty else { return }
-            html.append("<p>\(MarkdownInlineHTML.inlineHTML(paragraph.joined(separator: " "), baseDirectory: baseDirectory))</p>")
+            html.append("<p>\(MarkdownInlineHTML.inlineHTML(paragraph.joined(separator: " "), baseDirectory: baseDirectory, budget: budget))</p>")
             paragraph.removeAll()
         }
 
@@ -59,7 +64,7 @@ enum MarkdownHTMLRenderer {
                 flushList()
             }
             listKind = kind
-            listItems.append("<li>\(MarkdownInlineHTML.inlineHTML(body, baseDirectory: baseDirectory))</li>")
+            listItems.append("<li>\(MarkdownInlineHTML.inlineHTML(body, baseDirectory: baseDirectory, budget: budget))</li>")
         }
 
         func flushCodeBlock() {
@@ -70,6 +75,9 @@ enum MarkdownHTMLRenderer {
         }
 
         let lines = markdown.components(separatedBy: .newlines)
+        guard lines.count <= 50_000, lines.allSatisfy({ $0.utf8.count <= 64 * 1024 }) else {
+            return "<p>Document too large for rendered preview. Use source view.</p>"
+        }
         var index = 0
 
         while index < lines.count {
@@ -106,13 +114,13 @@ enum MarkdownHTMLRenderer {
                 flushParagraph()
                 flushList()
                 html.append("<hr>")
-            } else if let table = tableHTML(startingAt: index, in: lines, baseDirectory: baseDirectory) {
+            } else if let table = tableHTML(startingAt: index, in: lines, baseDirectory: baseDirectory, budget: budget) {
                 flushParagraph()
                 flushList()
                 html.append(table.html)
                 index = table.nextIndex
                 continue
-            } else if let heading = headingHTML(for: line, baseDirectory: baseDirectory) {
+            } else if let heading = headingHTML(for: line, baseDirectory: baseDirectory, budget: budget) {
                 flushParagraph()
                 flushList()
                 html.append(heading)
@@ -125,7 +133,7 @@ enum MarkdownHTMLRenderer {
             } else if line.hasPrefix("> ") {
                 flushParagraph()
                 flushList()
-                html.append("<blockquote>\(MarkdownInlineHTML.inlineHTML(String(line.dropFirst(2)), baseDirectory: baseDirectory))</blockquote>")
+                html.append("<blockquote>\(MarkdownInlineHTML.inlineHTML(String(line.dropFirst(2)), baseDirectory: baseDirectory, budget: budget))</blockquote>")
             } else {
                 flushList()
                 paragraph.append(line)
@@ -144,7 +152,7 @@ enum MarkdownHTMLRenderer {
         return html.joined(separator: "\n")
     }
 
-    private static func headingHTML(for line: String, baseDirectory: URL?) -> String? {
+    private static func headingHTML(for line: String, baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget) -> String? {
         let markerCount = line.prefix(while: { $0 == "#" }).count
         guard (1...6).contains(markerCount), line.dropFirst(markerCount).hasPrefix(" ") else {
             return nil
@@ -152,7 +160,7 @@ enum MarkdownHTMLRenderer {
 
         let level = markerCount
         let text = line.dropFirst(markerCount + 1)
-        return "<h\(level)>\(MarkdownInlineHTML.inlineHTML(String(text), baseDirectory: baseDirectory))</h\(level)>"
+        return "<h\(level)>\(MarkdownInlineHTML.inlineHTML(String(text), baseDirectory: baseDirectory, budget: budget))</h\(level)>"
     }
 
     private static func horizontalRuleHTML(for line: String) -> String? {
@@ -164,24 +172,14 @@ enum MarkdownHTMLRenderer {
     }
 
     private static func orderedListItemBody(for line: String) -> String? {
-        let characters = Array(line)
-        var index = 0
-
-        while index < characters.count, characters[index].isNumber {
-            index += 1
-        }
-
-        guard index > 0,
-              index + 1 < characters.count,
-              characters[index] == ".",
-              characters[index + 1] == " " else {
-            return nil
-        }
-
-        return String(characters.dropFirst(index + 2))
+        let digits = line.prefix(while: \.isNumber)
+        guard !digits.isEmpty else { return nil }
+        let suffix = line.dropFirst(digits.count)
+        guard suffix.hasPrefix(". ") else { return nil }
+        return String(suffix.dropFirst(2))
     }
 
-    private static func tableHTML(startingAt index: Int, in lines: [String], baseDirectory: URL?) -> (html: String, nextIndex: Int)? {
+    private static func tableHTML(startingAt index: Int, in lines: [String], baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget) -> (html: String, nextIndex: Int)? {
         guard index + 1 < lines.count else { return nil }
 
         let headerLine = lines[index].trimmingCharacters(in: .whitespaces)
@@ -189,7 +187,7 @@ enum MarkdownHTMLRenderer {
         guard headerLine.contains("|"), delimiterLine.contains("|") else { return nil }
 
         let headers = tableCells(in: headerLine)
-        guard !headers.isEmpty else { return nil }
+        guard !headers.isEmpty, headers.count <= 256 else { return nil }
         guard let alignments = tableDelimiterAlignments(for: tableCells(in: delimiterLine)),
               alignments.count == headers.count else {
             return nil
@@ -197,7 +195,7 @@ enum MarkdownHTMLRenderer {
 
         var rows: [[String]] = []
         var nextIndex = index + 2
-        while nextIndex < lines.count {
+        while nextIndex < lines.count, rows.count < 100_000 / headers.count {
             let line = lines[nextIndex].trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, line.contains("|") else { break }
             rows.append(normalizedTableCells(tableCells(in: line), count: headers.count))
@@ -206,14 +204,14 @@ enum MarkdownHTMLRenderer {
 
         let headerHTML = zip(headers, alignments)
             .map { header, alignment in
-                "<th\(tableStyleAttribute(for: alignment))>\(MarkdownInlineHTML.inlineHTML(header, baseDirectory: baseDirectory))</th>"
+                "<th\(tableStyleAttribute(for: alignment))>\(MarkdownInlineHTML.inlineHTML(header, baseDirectory: baseDirectory, budget: budget))</th>"
             }
             .joined()
         let bodyHTML = rows
             .map { row in
                 let cells = zip(row, alignments)
                     .map { cell, alignment in
-                        "<td\(tableStyleAttribute(for: alignment))>\(MarkdownInlineHTML.inlineHTML(cell, baseDirectory: baseDirectory))</td>"
+                        "<td\(tableStyleAttribute(for: alignment))>\(MarkdownInlineHTML.inlineHTML(cell, baseDirectory: baseDirectory, budget: budget))</td>"
                     }
                     .joined()
                 return "<tr>\(cells)</tr>"
@@ -232,7 +230,7 @@ enum MarkdownHTMLRenderer {
     }
 
     private static func tableCells(in line: String) -> [String] {
-        var characters = Array(line.trimmingCharacters(in: .whitespaces))
+        var characters = line.trimmingCharacters(in: .whitespaces)[...]
         if characters.first == "|" {
             characters.removeFirst()
         }

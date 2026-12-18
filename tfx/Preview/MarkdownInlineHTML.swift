@@ -1,5 +1,7 @@
 #if os(macOS)
+import Darwin
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 enum MarkdownInlineHTML {
@@ -7,6 +9,35 @@ enum MarkdownInlineHTML {
     /// A pathological markdown could otherwise reference a multi-hundred-
     /// MB file and blow up the rendered document / memory.
     static let maxEmbeddedImageBytes = 25 * 1024 * 1024
+
+    /// One budget per rendered document, shared by headings, tables and paragraphs.
+    final class ImageBudget {
+        let allowsExternalImages: Bool
+        var remainingBytes = MarkdownInlineHTML.maxEmbeddedImageBytes
+        var remainingPixels = 25_000_000
+        var remainingImages = 128
+
+        init(allowsExternalImages: Bool = false) {
+            self.allowsExternalImages = allowsExternalImages
+        }
+
+        func embed(_ data: Data) -> String? {
+            guard remainingImages > 0, data.count <= remainingBytes,
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(source) == 1,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= remainingPixels / height,
+                  let type = CGImageSourceGetType(source),
+                  let mime = UTType(type as String)?.preferredMIMEType,
+                  ["image/png", "image/jpeg", "image/gif", "image/webp", "image/tiff", "image/bmp", "image/heic", "image/heif"].contains(mime) else { return nil }
+            remainingBytes -= data.count
+            remainingPixels -= width * height
+            remainingImages -= 1
+            return "data:\(mime);base64,\(data.base64EncodedString())"
+        }
+    }
 
     private static let linkedImagePattern = try? NSRegularExpression(
         pattern: #"\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)"#
@@ -17,13 +48,13 @@ enum MarkdownInlineHTML {
         pattern: #"!\[[^\]]*\]\(([^)]+)\)"#
     )
 
-    static func inlineHTML(_ text: String, baseDirectory: URL? = nil) -> String {
+    static func inlineHTML(_ text: String, baseDirectory: URL? = nil, budget: ImageBudget) -> String {
         var html = escapeHTML(text)
         html = html.replacingOccurrences(of: #"`([^`]+)`"#, with: "<code>$1</code>", options: .regularExpression)
         html = html.replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "<strong>$1</strong>", options: .regularExpression)
         html = html.replacingOccurrences(of: #"\*([^*]+)\*"#, with: "<em>$1</em>", options: .regularExpression)
-        html = rewriteLinkedImages(in: html, baseDirectory: baseDirectory)
-        html = rewriteImages(in: html, baseDirectory: baseDirectory)
+        html = rewriteLinkedImages(in: html, baseDirectory: baseDirectory, budget: budget)
+        html = rewriteImages(in: html, baseDirectory: baseDirectory, budget: budget)
         html = rewriteLinks(in: html)
         return html
     }
@@ -31,7 +62,7 @@ enum MarkdownInlineHTML {
     /// Replace linked image badges such as
     /// `[![Rust](https://img.shields.io/...)](https://www.rust-lang.org/)`
     /// before normal link rewriting sees the inner image syntax.
-    private static func rewriteLinkedImages(in html: String, baseDirectory: URL?) -> String {
+    private static func rewriteLinkedImages(in html: String, baseDirectory: URL?, budget: ImageBudget) -> String {
         guard let regex = linkedImagePattern else { return html }
         let nsHTML = html as NSString
         let matches = regex.matches(
@@ -46,7 +77,7 @@ enum MarkdownInlineHTML {
             let imageURL = nsHTML.substring(with: match.range(at: 2))
             let linkURL = nsHTML.substring(with: match.range(at: 3))
 
-            let imageHTML = imageElement(alt: alt, rawURL: imageURL, baseDirectory: baseDirectory)
+            let imageHTML = imageElement(alt: alt, rawURL: imageURL, baseDirectory: baseDirectory, budget: budget)
             let replacement: String
             if isSafeURL(linkURL) {
                 replacement = "<a href=\"\(escapeAttribute(linkURL))\">\(imageHTML)</a>"
@@ -58,7 +89,7 @@ enum MarkdownInlineHTML {
         return result as String
     }
 
-    private static func rewriteImages(in html: String, baseDirectory: URL?) -> String {
+    private static func rewriteImages(in html: String, baseDirectory: URL?, budget: ImageBudget) -> String {
         guard let regex = imagePattern else { return html }
         let nsHTML = html as NSString
         let matches = regex.matches(
@@ -71,12 +102,12 @@ enum MarkdownInlineHTML {
         for match in matches.reversed() {
             let alt = nsHTML.substring(with: match.range(at: 1))
             let rawURL = nsHTML.substring(with: match.range(at: 2))
-            result.replaceCharacters(in: match.range, with: imageElement(alt: alt, rawURL: rawURL, baseDirectory: baseDirectory))
+            result.replaceCharacters(in: match.range, with: imageElement(alt: alt, rawURL: rawURL, baseDirectory: baseDirectory, budget: budget))
         }
         return result as String
     }
 
-    private static func imageElement(alt: String, rawURL: String, baseDirectory: URL?) -> String {
+    private static func imageElement(alt: String, rawURL: String, baseDirectory: URL?, budget: ImageBudget) -> String {
         // Remote (`http`/`https`) and already-embedded (`data:`) images
         // keep their original `src`: their loading is governed by the
         // document CSP (and, for remote, the "load external images"
@@ -86,11 +117,18 @@ enum MarkdownInlineHTML {
         // hardened `img-src data:` policy already permits.
         let scheme = urlScheme(of: rawURL)
         switch scheme {
-        case "http", "https", "data":
+        case "http", "https":
             guard isSafeImageURL(rawURL) else { return escapeHTML(alt) }
             return "<img alt=\"\(escapeAttribute(alt))\" src=\"\(escapeAttribute(rawURL))\">"
+        case "data":
+            guard let comma = rawURL.firstIndex(of: ","),
+                  rawURL[..<comma].hasSuffix(";base64"),
+                  rawURL.utf8.count <= budget.remainingBytes * 2,
+                  let bytes = Data(base64Encoded: String(rawURL[rawURL.index(after: comma)...])),
+                  let dataURL = budget.embed(bytes) else { return escapeHTML(alt) }
+            return "<img alt=\"\(escapeAttribute(alt))\" src=\"\(escapeAttribute(dataURL))\">"
         case "file", nil:
-            if let dataURL = localImageDataURL(forRawURL: rawURL, baseDirectory: baseDirectory) {
+            if let dataURL = localImageDataURL(forRawURL: rawURL, baseDirectory: baseDirectory, budget: budget) {
                 return "<img alt=\"\(escapeAttribute(alt))\" src=\"\(escapeAttribute(dataURL))\">"
             }
             // Couldn't resolve or read the file — degrade to alt text so
@@ -106,15 +144,44 @@ enum MarkdownInlineHTML {
     /// Read a locally-referenced image and return it as a `data:` URL,
     /// or nil when the path can't be resolved, isn't a recognized image
     /// type, exceeds `maxEmbeddedImageBytes`, or can't be read.
-    private static func localImageDataURL(forRawURL rawURL: String, baseDirectory: URL?) -> String? {
+    private static func localImageDataURL(forRawURL rawURL: String, baseDirectory: URL?, budget: ImageBudget) -> String? {
         guard let fileURL = resolveLocalImageURL(rawURL, baseDirectory: baseDirectory) else {
             return nil
         }
-        guard let mimeType = imageMIMEType(for: fileURL) else { return nil }
-        guard let data = try? PreviewTextLoader.readRegularFile(fileURL, limit: maxEmbeddedImageBytes) else {
-            return nil
+        guard budget.remainingImages > 0, budget.remainingBytes > 0 else { return nil }
+        let data: Data?
+        if budget.allowsExternalImages {
+            data = try? PreviewTextLoader.readRegularFile(fileURL, limit: budget.remainingBytes)
+        } else if let baseDirectory {
+            data = readContainedImage(fileURL, in: baseDirectory, limit: budget.remainingBytes)
+        } else {
+            data = nil
         }
-        return "data:\(mimeType);base64,\(data.base64EncodedString())"
+        guard let data else { return nil }
+        return budget.embed(data)
+    }
+
+    // Open each path component relative to a directory descriptor. Symlinks
+    // inside the document tree cannot redirect this read outside the tree.
+    private static func readContainedImage(_ url: URL, in base: URL, limit: Int) -> Data? {
+        let root = base.resolvingSymlinksInPath().standardizedFileURL
+        let requested = url.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = root.path == "/" ? "/" : root.path + "/"
+        guard requested.path.hasPrefix(prefix), requested.path != root.path else { return nil }
+        let components = requested.path.dropFirst(prefix.count).split(separator: "/")
+        guard let filename = components.last else { return nil }
+        var directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return nil }
+        defer { Darwin.close(directory) }
+        for part in components.dropLast() {
+            let next = openat(directory, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else { return nil }
+            Darwin.close(directory)
+            directory = next
+        }
+        let fd = openat(directory, String(filename), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
+        guard fd >= 0 else { return nil }
+        return try? PreviewTextLoader.readRegularDescriptor(fd, limit: limit)
     }
 
     /// Turn a markdown image path into a filesystem URL. Strips an
@@ -126,7 +193,9 @@ enum MarkdownInlineHTML {
         guard !path.isEmpty else { return nil }
 
         if path.lowercased().hasPrefix("file://") {
-            return URL(string: path)?.standardizedFileURL
+            guard let url = URL(string: path), url.isFileURL,
+                  url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
+            return url.standardizedFileURL
         }
 
         if let decoded = path.removingPercentEncoding {
@@ -157,20 +226,6 @@ enum MarkdownInlineHTML {
             }
         }
         return trimmed
-    }
-
-    /// MIME type for an image file, or nil when the file isn't a
-    /// recognized image (so we never read non-image files into memory).
-    private static func imageMIMEType(for url: URL) -> String? {
-        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()),
-              type.conforms(to: .image) else {
-            return nil
-        }
-        if let mime = type.preferredMIMEType {
-            return mime
-        }
-        // SVG has no system-preferred MIME on some OS versions.
-        return url.pathExtension.lowercased() == "svg" ? "image/svg+xml" : nil
     }
 
     /// Lowercased URL scheme, or nil when the string has no scheme
@@ -269,15 +324,27 @@ enum MarkdownInlineHTML {
     /// The pattern matches the same `![alt](url)` syntax the renderer
     /// rewrites, so it also catches the inner image of a linked-image
     /// badge `[![alt](imgURL)](linkURL)`.
-    nonisolated static func containsExternalImageReference(in markdown: String) -> Bool {
+    nonisolated static func containsExternalImageReference(in markdown: String, baseDirectory: URL? = nil) -> Bool {
         guard let regex = externalImagePattern else { return false }
         let nsMarkdown = markdown as NSString
+        guard markdown.utf8.count <= 4 * 1024 * 1024 else { return false }
         let matches = regex.matches(
             in: markdown,
             range: NSRange(location: 0, length: nsMarkdown.length)
         )
-        for match in matches where isExternalImageURL(nsMarkdown.substring(with: match.range(at: 1))) {
-            return true
+        for match in matches {
+            let raw = nsMarkdown.substring(with: match.range(at: 1))
+            if isExternalImageURL(raw) { return true }
+            if let baseDirectory, !raw.lowercased().hasPrefix("data:") {
+                let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                let decoded = path.removingPercentEncoding ?? path
+                if decoded.hasPrefix("/") || decoded.hasPrefix("~") || decoded.lowercased().hasPrefix("file:") || decoded.split(separator: "/").contains("..") {
+                    return true
+                }
+                let root = baseDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+                let candidate = baseDirectory.appendingPathComponent(decoded).resolvingSymlinksInPath().standardizedFileURL.path
+                if !candidate.hasPrefix(root == "/" ? "/" : root + "/") { return true }
+            }
         }
         return false
     }

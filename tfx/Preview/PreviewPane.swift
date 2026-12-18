@@ -125,7 +125,7 @@ struct PreviewPane: View {
         for url in targets {
             let hasExternalImage = await Task.detached(priority: .utility) { () -> Bool in
                 guard case let .success(markdown) = PreviewTextLoader.load(at: url) else { return false }
-                return MarkdownInlineHTML.containsExternalImageReference(in: markdown)
+                return MarkdownInlineHTML.containsExternalImageReference(in: markdown, baseDirectory: url.deletingLastPathComponent())
             }.value
             if Task.isCancelled { return }
             if hasExternalImage {
@@ -315,7 +315,7 @@ struct PreviewPane: View {
     }
 
     private var shouldShowExternalImageButton: Bool {
-        guard previewConfigurationStore.configuration.markdownExternalImages == .button else { return false }
+        guard previewConfigurationStore.configuration.markdownExternalImages != .never else { return false }
         guard !allowsExternalImages else { return false }
         return urls.contains { url in
             !shouldShowRawSource(for: url) &&
@@ -383,9 +383,7 @@ struct PreviewPane: View {
     private func shouldAllowExternalImages(for url: URL) -> Bool {
         guard PreviewKindCache.shared.kind(for: url) == .markdown else { return false }
         switch previewConfigurationStore.configuration.markdownExternalImages {
-        case .always:
-            return true
-        case .button:
+        case .always, .button:
             return allowsExternalImages
         case .never:
             return false

@@ -24,6 +24,7 @@ struct MarkdownPreview: NSViewRepresentable {
         //    so any external link is opened with `NSWorkspace` rather
         //    than letting the WebView race the OS for handling.
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
         let preferences = WKWebpagePreferences()
         preferences.allowsContentJavaScript = false
         configuration.defaultWebpagePreferences = preferences
@@ -113,7 +114,8 @@ struct MarkdownPreview: NSViewRepresentable {
                 // Initial document loads from `loadHTMLString` arrive
                 // with `.other`. Allow them so the rendered HTML can
                 // show up at all.
-                decisionHandler(.allow)
+                let isInitialDocument = navigationAction.request.url?.absoluteString == "about:blank"
+                decisionHandler(isInitialDocument ? .allow : .cancel)
             default:
                 decisionHandler(.cancel)
             }

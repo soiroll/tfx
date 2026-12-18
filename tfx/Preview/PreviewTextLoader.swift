@@ -48,6 +48,11 @@ nonisolated enum PreviewTextLoader {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
         guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+        return try readRegularDescriptor(fd, limit: limit)
+    }
+
+    // Takes ownership of the descriptor, including on failure.
+    static func readRegularDescriptor(_ fd: Int32, limit: Int) throws -> Data {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         var info = stat()

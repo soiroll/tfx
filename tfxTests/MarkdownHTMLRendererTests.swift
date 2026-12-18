@@ -1,9 +1,34 @@
 #if os(macOS)
+import Foundation
 import Testing
 @testable import tfx
 
 @Suite("MarkdownHTMLRenderer")
 struct MarkdownHTMLRendererTests {
+    @Test
+    func externalLocalImagesRequireConsent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("docs")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7ZkAAAAASUVORK5CYII="))
+        let outside = root.appendingPathComponent("private.png")
+        try png.write(to: outside)
+        try png.write(to: folder.appendingPathComponent("local.png"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: outside)
+        let markdown = "![local](local.png) ![outside](../private.png) ![link](link.png)"
+        let denied = MarkdownHTMLRenderer.htmlDocument(for: markdown, baseDirectory: folder, cancellation: PreviewLoadCancellation())
+        #expect(denied?.components(separatedBy: "data:image/png;base64,").count == 2)
+        let allowed = MarkdownHTMLRenderer.htmlDocument(for: markdown, allowsExternalImages: true, baseDirectory: folder, cancellation: PreviewLoadCancellation())
+        #expect(allowed?.components(separatedBy: "data:image/png;base64,").count == 4)
+    }
+
+    @Test
+    func longLineUsesBoundedFallback() {
+        let html = MarkdownHTMLRenderer.htmlDocument(for: String(repeating: "a", count: 100_000), cancellation: PreviewLoadCancellation())
+        #expect(html?.contains("Document too large for rendered preview") == true)
+    }
+
     @Test
     func rendersPipeTable() {
         let markdown = """
