@@ -248,21 +248,25 @@ enum FileBrowserExternalActions {
         NSPasteboard.general.writeObjects(urls as [NSURL])
     }
 
+    @discardableResult
     static func writeFileURLsToPasteboard(
         _ urls: [URL],
         operation: FileClipboard.Operation,
         pasteboard: NSPasteboard = .general
-    ) {
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects(urls as [NSURL]) else {
-            cutSnapshot = nil
-            return
+    ) -> Bool {
+        cutSnapshot = nil
+        let generation = pasteboard.clearContents()
+        guard pasteboard.writeObjects(urls as [NSURL]),
+              pasteboard.setString(operation == .move ? "move" : "copy", forType: tfxClipboardOperationType),
+              pasteboard.changeCount == generation else { return false }
+        if operation == .move {
+            guard let current = fileClipboardFromPasteboard(pasteboard: pasteboard),
+                  current.urls.map(\.standardizedFileURL) == urls.map(\.standardizedFileURL),
+                  pasteboard.changeCount == generation else { return false }
+            cutSnapshot = CutSnapshot(name: pasteboard.name, changeCount: generation,
+                                      urls: current.urls.map(\.standardizedFileURL))
         }
-        pasteboard.setString(operation == .move ? "move" : "copy", forType: tfxClipboardOperationType)
-        cutSnapshot = operation == .move
-            ? CutSnapshot(name: pasteboard.name, changeCount: pasteboard.changeCount,
-                          urls: urls.map(\.standardizedFileURL))
-            : nil
+        return true
     }
 
     /// After a move-paste completes, the pasteboard may still hold
@@ -297,14 +301,15 @@ enum FileBrowserExternalActions {
             .urlReadingFileURLsOnly: true
         ]
 
+        let generation = pasteboard.changeCount
         guard let objects = pasteboard.readObjects(forClasses: classes, options: options) as? [URL],
-              !objects.isEmpty else {
+              !objects.isEmpty, generation == pasteboard.changeCount else {
             return nil
         }
 
         let trustedCut = cutSnapshot.map {
             $0.name == pasteboard.name &&
-            $0.changeCount == pasteboard.changeCount &&
+            $0.changeCount == generation &&
             $0.urls == objects.map(\.standardizedFileURL)
         } ?? false
         let operation: FileClipboard.Operation = trustedCut ? .move : defaultOperation
@@ -317,7 +322,7 @@ enum FileBrowserClipboardActions {
         let urls = items.map(\.url)
         guard !urls.isEmpty else { return nil }
 
-        FileBrowserExternalActions.writeFileURLsToPasteboard(urls, operation: operation)
+        guard FileBrowserExternalActions.writeFileURLsToPasteboard(urls, operation: operation) else { return nil }
         return FileClipboard(urls: urls, operation: operation)
     }
 }

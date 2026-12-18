@@ -76,12 +76,18 @@ extension FileBrowserModel {
                         source.stopAccessingSecurityScopedResource()
                     }
                 }
-                return SafeFileCopier.totalSize(of: source)
+                if ZipArchiveBrowser.canCopyFromArchive(source) { return ZipArchiveBrowser.totalSize(of: source) }
+                return SafeFileCopier.totalSize(of: source, progress: progress)
             }
-            progress.totalUnitCount = max(requestSizes.reduce(0, +), 1)
+            progress.totalUnitCount = max(requestSizes.reduce(0) { total, size in
+                let (sum, overflow) = total.addingReportingOverflow(size)
+                return overflow ? .max : sum
+            }, 1)
 
             var added: [URL] = []
             var removed: [URL] = []
+            var remainingZipBudget = ZipArchiveReader.maxExtractedBytes
+            var zipDeadline: ContinuousClock.Instant?
 
             for (requestIndex, request) in requests.enumerated() {
                 if progress.isCancelled { break }
@@ -97,20 +103,26 @@ extension FileBrowserModel {
                         }
                     }
 
+                    if ZipArchiveBrowser.canCopyFromArchive(source) {
+                        if zipDeadline == nil { zipDeadline = ContinuousClock.now + .seconds(60) }
+                        guard let zipDeadline, ContinuousClock.now < zipDeadline else {
+                            throw ZipArchiveBrowserError.limitExceeded
+                        }
+                        let copied = try ZipArchiveBrowser.copyVirtualItem(source, to: destURL, progress: progress, remainingBudget: &remainingZipBudget)
+                        added.append(copied)
+                        continue
+                    }
+
                     // Same-volume moves go through `moveItem` — an
-                    // atomic `rename(2)` that keeps permissions,
-                    // xattrs, Finder tags, and dates, where the
-                    // byte-copy fallback below loses all of them
-                    // AND permanently deletes the source they
-                    // lived on. Cross-volume moves fall through to
-                    // copy-then-delete for byte-level progress.
+                    // atomic rename that keeps metadata.
+                    // Cross-volume moves verify both trees before removing the original.
                     if shouldRemoveSource,
                        FileBrowserFileOperations.urlsShareVolume(source, destURL) {
                         try FileBrowserFileOperations.transferItem(
                             from: source,
                             to: destURL,
                             operation: .move,
-                            replacingExisting: request.shouldReplaceDestination
+                            replacingExisting: request.shouldReplaceDestination, expectedReplacement: request.expectedReplacement
                         )
                         progress.completedUnitCount += requestSizes[requestIndex]
                         added.append(destURL)
@@ -118,9 +130,9 @@ extension FileBrowserModel {
                         continue
                     }
 
-                    try SafeFileCopier.publishCopy(
+                    let snapshot = try SafeFileCopier.publishCopy(
                         from: source, to: destURL,
-                        replacing: request.shouldReplaceDestination, progress: progress
+                        replacing: request.shouldReplaceDestination, progress: progress, requireMoveSafe: shouldRemoveSource, expectedReplacement: request.expectedReplacement
                     )
                     added.append(destURL)
                     if shouldRemoveSource {
@@ -129,7 +141,7 @@ extension FileBrowserModel {
                         // verified by `copy(...)` returning
                         // without throwing. This preserves the
                         // copy-verify-delete invariant.
-                        try FileManager.default.removeItem(at: source)
+                        try SafeFileCopier.removeVerifiedSource(source, snapshot: snapshot, progress: progress)
                         removed.append(source)
                     }
                 } catch SafeFileCopierError.cancelled {

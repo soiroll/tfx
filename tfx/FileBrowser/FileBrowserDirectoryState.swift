@@ -94,7 +94,7 @@ enum FileBrowserDirectoryState {
 
         func previewURL(for id: URL) -> URL? {
             guard let item = allItemLookup[id], !item.isDirectory else { return nil }
-            return (try? ZipArchiveBrowser.materializedURL(for: item.url)) ?? item.url
+            return item.url
         }
         if selectedItemIDs.count == 1 {
             return selectedItemIDs.compactMap { previewURL(for: $0) }

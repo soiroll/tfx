@@ -86,13 +86,37 @@ extension FileBrowserModel {
     }
 
     func refreshPreviewURLs() {
+        zipPreviewProgress?.cancel()
+        zipPreviewProgress = nil
         let nextPreviewURLs = FileBrowserDirectoryState.previewURLs(
             isParentDirectorySelected: isParentDirectorySelected,
             selectedItemIDs: selectedItemIDs,
             allItemLookup: allItemLookup
         )
-        if previewURLs != nextPreviewURLs {
-            previewURLs = nextPreviewURLs
+        guard !nextPreviewURLs.isEmpty, ZipArchiveBrowser.location(for: currentDirectory) != nil else {
+            if previewURLs != nextPreviewURLs {
+                previewURLs = nextPreviewURLs
+            }
+            return
+        }
+        // Decompression can block on a damaged or slow archive. Limit each
+        // selection to eight virtual previews and never decompress on the UI thread.
+        let progress = Progress()
+        zipPreviewProgress = progress
+        previewURLs = []
+        let candidates = Array(nextPreviewURLs.prefix(8))
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var materialized: [URL] = []
+            for url in candidates {
+                guard !progress.isCancelled else { return }
+                if let file = try? ZipArchiveBrowser.materializedURL(for: url, progress: progress) {
+                    materialized.append(file)
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.zipPreviewProgress === progress, !progress.isCancelled else { return }
+                self.previewURLs = materialized
+            }
         }
     }
 

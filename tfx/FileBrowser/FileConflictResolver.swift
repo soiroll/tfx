@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 
 enum FileConflictResolver {
@@ -87,8 +88,8 @@ enum FileConflictResolver {
             return .use(uniqueDestination(for: sourceURL.lastPathComponent, in: directory), shouldReplace: false)
         }
 
-        let destinationTaken = FileManager.default.fileExists(atPath: destinationURL.path)
-            || claimedDestinations.contains(claimKey(destinationURL))
+        let existingDestination = SafeFileCopier.currentStamp(destinationURL)
+        let destinationTaken = existingDestination != nil || claimedDestinations.contains(claimKey(destinationURL))
         guard destinationTaken else {
             claimedDestinations.insert(claimKey(destinationURL))
             return .use(destinationURL, shouldReplace: false)
@@ -108,7 +109,13 @@ enum FileConflictResolver {
         switch resolution {
         case .replace:
             claimedDestinations.insert(claimKey(destinationURL))
-            return .use(destinationURL, shouldReplace: true)
+            if let existingDestination {
+                return .use(destinationURL, shouldReplace: true, expectedReplacement: existingDestination)
+            }
+            // A batch already reserved this name; no actual occupying item was available to replace.
+            let unique = uniqueDestination(for: sourceURL.lastPathComponent, in: directory, excluding: claimedDestinations)
+            claimedDestinations.insert(claimKey(unique))
+            return .use(unique, shouldReplace: false)
         case .keepBoth:
             let unique = uniqueDestination(
                 for: sourceURL.lastPathComponent,
@@ -134,7 +141,7 @@ enum FileConflictResolver {
         let stem = candidate.deletingPathExtension().lastPathComponent
         var index = 2
 
-        while FileManager.default.fileExists(atPath: candidate.path)
+        while itemExists(at: candidate)
             || claimedDestinations.contains(claimKey(candidate)) {
             let renamed = ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
             candidate = directory.appendingPathComponent(renamed)
@@ -142,6 +149,11 @@ enum FileConflictResolver {
         }
 
         return candidate
+    }
+
+    private static func itemExists(at url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
     }
 
     /// Normalized set key for `claimedDestinations`. Lowercased

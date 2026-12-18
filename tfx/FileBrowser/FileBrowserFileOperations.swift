@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 
 struct FileOperationChange {
@@ -118,7 +119,7 @@ enum FileBrowserFileOperations {
         guard !trimmed.isEmpty else { return nil }
 
         let folderURL = FileConflictResolver.uniqueDestination(for: trimmed, in: directory)
-        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
+        try SafeFileCopier.withMutationLock { try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false) }
         return FileCreateFolderResult(folderURL: folderURL, affectedDirectory: directory.standardizedFileURL)
     }
 
@@ -139,9 +140,7 @@ enum FileBrowserFileOperations {
         guard !trimmed.isEmpty else { return nil }
 
         let fileURL = FileConflictResolver.uniqueDestination(for: trimmed, in: directory)
-        guard FileManager.default.createFile(atPath: fileURL.path, contents: Data()) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        try SafeFileCopier.withMutationLock { try Data().write(to: fileURL, options: .withoutOverwriting) }
         return FileCreateFileResult(fileURL: fileURL, affectedDirectory: directory.standardizedFileURL)
     }
 
@@ -178,7 +177,7 @@ enum FileBrowserFileOperations {
         } else {
             destination = FileConflictResolver.uniqueDestination(for: trimmed, in: affectedDirectory)
         }
-        try FileManager.default.moveItem(at: item.url, to: destination)
+        try SafeFileCopier.withMutationLock { try FileManager.default.moveItem(at: item.url, to: destination) }
         return FileRenameResult(
             sourceURL: item.url,
             destinationURL: destination,
@@ -194,7 +193,7 @@ enum FileBrowserFileOperations {
 
         for item in items {
             var resultingURL: NSURL?
-            try FileManager.default.trashItem(at: item.url, resultingItemURL: &resultingURL)
+            try SafeFileCopier.withMutationLock { try FileManager.default.trashItem(at: item.url, resultingItemURL: &resultingURL) }
             removedURLs.append(item.url)
             affectedDirectories.insert(item.url.deletingLastPathComponent().standardizedFileURL)
         }
@@ -212,29 +211,28 @@ enum FileBrowserFileOperations {
 
         let archiveName = zipArchiveName(for: items)
         let archiveURL = FileConflictResolver.uniqueDestination(for: archiveName, in: directory)
+        let staging = try SafeFileCopier.makePrivateDirectory(in: directory)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let payload = staging.appendingPathComponent("archive.zip")
         if items.count == 1, let item = items.first {
             try runArchiveCommand(
-                arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", item.url.lastPathComponent, archiveURL.path],
-                currentDirectory: directory.standardizedFileURL
+                arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", item.url.path, payload.path],
+                currentDirectory: nil
             )
         } else {
-            let stagingDirectory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("tfx-archive-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: false)
-            defer {
-                try? FileManager.default.removeItem(at: stagingDirectory)
-            }
-
+            let sourceDirectory = staging.appendingPathComponent("sources", isDirectory: true)
+            try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
             for item in items {
-                let destinationURL = FileConflictResolver.uniqueDestination(for: item.url.lastPathComponent, in: stagingDirectory)
-                try FileManager.default.copyItem(at: item.url, to: destinationURL)
+                let destinationURL = FileConflictResolver.uniqueDestination(for: item.url.lastPathComponent, in: sourceDirectory)
+                try SafeFileCopier.copy(from: item.url, to: destinationURL, progress: Progress())
             }
-
             try runArchiveCommand(
-                arguments: ["-c", "-k", "--sequesterRsrc", stagingDirectory.path, archiveURL.path],
+                arguments: ["-c", "-k", "--sequesterRsrc", sourceDirectory.path, payload.path],
                 currentDirectory: nil
             )
         }
+        try SafeFileCopier.renameExclusive(payload, archiveURL)
 
         return FileArchiveCreateResult(
             archiveURL: archiveURL,
@@ -246,14 +244,7 @@ enum FileBrowserFileOperations {
         let baseName = (archiveURL.lastPathComponent as NSString).deletingPathExtension
         let destinationName = baseName.isEmpty ? "Archive" : baseName
         let destinationURL = FileConflictResolver.uniqueDestination(for: destinationName, in: directory)
-        try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: false)
-
-        do {
-            try runArchiveCommand(arguments: ["-x", "-k", archiveURL.path, destinationURL.path], currentDirectory: nil)
-        } catch {
-            try? FileManager.default.removeItem(at: destinationURL)
-            throw error
-        }
+        try ZipArchiveBrowser.extractArchive(archiveURL, to: destinationURL)
 
         return FileArchiveExtractResult(
             extractedURL: destinationURL,
@@ -307,12 +298,12 @@ enum FileBrowserFileOperations {
                 return nil
             case .skip:
                 continue
-            case let .use(destinationURL, shouldReplace):
+            case let .use(destinationURL, shouldReplace, expectedReplacement):
                 try transferItem(
                     from: sourceURL,
                     to: destinationURL,
                     operation: clipboard.operation,
-                    replacingExisting: shouldReplace
+                    replacingExisting: shouldReplace, expectedReplacement: expectedReplacement
                 )
                 if clipboard.operation == .move {
                     removedURLs.append(sourceURL)
@@ -343,6 +334,14 @@ enum FileBrowserFileOperations {
         var claimedDestinations = Set<String>()
 
         for sourceURL in clipboard.urls {
+            if ZipArchiveBrowser.canCopyFromArchive(sourceURL) {
+                let destinationURL = FileConflictResolver.uniqueDestination(for: sourceURL.lastPathComponent,
+                    in: targetDirectory, excluding: claimedDestinations)
+                claimedDestinations.insert(FileConflictResolver.claimKey(destinationURL))
+                requests.append(FileOperationRequest(sourceURL: sourceURL, destinationURL: destinationURL,
+                                                     shouldReplaceDestination: false))
+                continue
+            }
             // A stale pasteboard (or a cut whose files another pane
             // already move-pasted) can reference sources that no
             // longer exist. Degrade to skipping them like Finder
@@ -364,12 +363,12 @@ enum FileBrowserFileOperations {
                 return nil
             case .skip:
                 continue
-            case let .use(destinationURL, shouldReplace):
+            case let .use(destinationURL, shouldReplace, expectedReplacement):
                 requests.append(
                     FileOperationRequest(
                         sourceURL: sourceURL,
                         destinationURL: destinationURL,
-                        shouldReplaceDestination: shouldReplace
+                        shouldReplaceDestination: shouldReplace, expectedReplacement: expectedReplacement
                     )
                 )
 
@@ -389,6 +388,12 @@ enum FileBrowserFileOperations {
     }
 
     static func drop(_ sourceURL: URL, to targetDirectory: URL, operation: FileClipboard.Operation) throws -> FileDropOperationResult? {
+        guard ZipArchiveBrowser.location(for: targetDirectory) == nil else { throw ZipArchiveBrowserError.unsupportedWrite }
+        if ZipArchiveBrowser.canCopyFromArchive(sourceURL) {
+            guard let copied = try ZipArchiveBrowser.copyVirtualItem(sourceURL, into: targetDirectory).first else { return nil }
+            return FileDropOperationResult(destinationURL: copied, removedSourceURL: nil,
+                                           affectedDirectories: [targetDirectory.standardizedFileURL])
+        }
         let decision = FileConflictResolver.destinationDecision(for: sourceURL, in: targetDirectory, operation: operation)
 
         let scoped = sourceURL.startAccessingSecurityScopedResource()
@@ -403,13 +408,13 @@ enum FileBrowserFileOperations {
         switch decision {
         case .cancel, .skip:
             return nil
-        case let .use(resolvedDestinationURL, shouldReplace):
+        case let .use(resolvedDestinationURL, shouldReplace, expectedReplacement):
             destinationURL = resolvedDestinationURL
             try transferItem(
                 from: sourceURL,
                 to: destinationURL,
                 operation: operation,
-                replacingExisting: shouldReplace
+                replacingExisting: shouldReplace, expectedReplacement: expectedReplacement
             )
         }
 
@@ -425,88 +430,56 @@ enum FileBrowserFileOperations {
         )
     }
 
-    /// Copy or move `sourceURL` to `destinationURL`. When
-    /// `replacingExisting` is true, the existing destination is
-    /// never deleted before the new content has fully arrived:
-    /// the item is first transferred to a hidden sibling temp
-    /// name and then swapped in atomically with
-    /// `replaceItemAt(_:withItemAt:)`. A failure mid-transfer
-    /// (disk full, unreadable cloud placeholder, …) leaves the
-    /// old destination untouched instead of destroying both the
-    /// old and the new version.
-    /// `FileManager.copyItem` recurses forever when the
-    /// destination lives inside the source (it descends into the
-    /// half-written copy, nesting `a/a/a/…` until PATH_MAX).
-    /// Finder supports that gesture — pasting a folder into
-    /// itself yields a nested copy — so route it through
-    /// `SafeFileCopier`, which snapshots the source listing
-    /// before writing.
-    private static func copyItemSafely(from sourceURL: URL, to destinationURL: URL) throws {
-        let sourcePath = sourceURL.resolvingSymlinksInPath().path
-        let destinationPath = destinationURL.resolvingSymlinksInPath().path
-        if destinationPath == sourcePath || destinationPath.hasPrefix(sourcePath + "/") {
-            try SafeFileCopier.copy(from: sourceURL, to: destinationURL, progress: Progress())
-        } else {
-            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-        }
-    }
-
-    /// True when both URLs sit on the same volume, i.e.
-    /// `FileManager.moveItem` will be an atomic `rename(2)` that
-    /// keeps permissions, xattrs, Finder tags, and dates intact.
-    /// `destinationURL` may not exist yet — its parent decides.
     static func urlsShareVolume(_ sourceURL: URL, _ destinationURL: URL) -> Bool {
-        let sourceVolume = (try? sourceURL.resourceValues(
-            forKeys: [.volumeIdentifierKey]
-        ))?.volumeIdentifier
-        let destinationVolume = (try? destinationURL.deletingLastPathComponent().resourceValues(
-            forKeys: [.volumeIdentifierKey]
-        ))?.volumeIdentifier
-        guard let sourceVolume, let destinationVolume else { return false }
-        return sourceVolume.isEqual(destinationVolume)
+        var source = stat()
+        var parent = stat()
+        return lstat(sourceURL.path, &source) == 0
+            && stat(destinationURL.deletingLastPathComponent().path, &parent) == 0
+            && source.st_dev == parent.st_dev
     }
 
     static func transferItem(
         from sourceURL: URL,
         to destinationURL: URL,
         operation: FileClipboard.Operation,
-        replacingExisting: Bool
+        replacingExisting: Bool,
+        expectedReplacement: SafeFileCopier.FileStamp? = nil
     ) throws {
-        guard replacingExisting else {
-            switch operation {
-            case .copy:
-                try copyItemSafely(from: sourceURL, to: destinationURL)
-            case .move:
-                try FileManager.default.moveItem(at: sourceURL, to: destinationURL)
+        try SafeFileCopier.validateTransfer(from: sourceURL, to: destinationURL, moving: operation == .move)
+        let replacement = replacingExisting ? (expectedReplacement ?? SafeFileCopier.currentStamp(destinationURL)) : nil
+        let progress = Progress()
+        if operation == .copy || !urlsShareVolume(sourceURL, destinationURL) {
+            let snapshot = try SafeFileCopier.publishCopy(from: sourceURL, to: destinationURL,
+                                                          replacing: replacingExisting, progress: progress,
+                                                          requireMoveSafe: operation == .move, expectedReplacement: replacement)
+            if operation == .move {
+                try SafeFileCopier.removeVerifiedSource(sourceURL, snapshot: snapshot, progress: progress)
             }
             return
         }
-
-        let temporaryURL = destinationURL
-            .deletingLastPathComponent()
-            .appendingPathComponent(".\(destinationURL.lastPathComponent).tfx-replace-\(UUID().uuidString)")
-
-        switch operation {
-        case .copy:
-            do {
-                try copyItemSafely(from: sourceURL, to: temporaryURL)
-                _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: temporaryURL)
-            } catch {
-                try? FileManager.default.removeItem(at: temporaryURL)
-                throw error
-            }
-        case .move:
-            try FileManager.default.moveItem(at: sourceURL, to: temporaryURL)
-            do {
-                _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: temporaryURL)
-            } catch {
-                // The source already lives at the temp name; put
-                // it back so a failed replace doesn't strand the
-                // user's file under a hidden random name.
-                try? FileManager.default.moveItem(at: temporaryURL, to: sourceURL)
-                throw error
-            }
+        guard replacingExisting else {
+            try SafeFileCopier.renameExclusive(sourceURL, destinationURL)
+            return
         }
+
+        let staging = try SafeFileCopier.makePrivateDirectory(in: destinationURL.deletingLastPathComponent())
+        let payload = staging.appendingPathComponent("payload")
+        do {
+            try SafeFileCopier.renameExclusive(sourceURL, payload)
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            throw error
+        }
+        do {
+            try SafeFileCopier.publish(payload, to: destinationURL, replacing: true, expectedReplacement: replacement)
+        } catch {
+            if let recovery = error as? SafeFileCopierError, case .recoveryRequired = recovery { throw recovery }
+            do { try SafeFileCopier.renameExclusive(payload, sourceURL) }
+            catch { throw SafeFileCopierError.recoveryRequired(payload) }
+            try? FileManager.default.removeItem(at: staging)
+            throw error
+        }
+        try? FileManager.default.removeItem(at: staging)
     }
 
     private static func zipArchiveName(for items: [FileItem]) -> String {
@@ -538,7 +511,10 @@ enum FileBrowserFileOperations {
         // forever while we sit in `waitUntilExit()`, deadlocking
         // the operation. `readDataToEndOfFile` returns at EOF,
         // i.e. when the process exits and the write end closes.
-        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        var errorData = Data()
+        while let chunk = try errorPipe.fileHandleForReading.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            if errorData.count < 64 * 1024 { errorData.append(chunk.prefix(64 * 1024 - errorData.count)) }
+        }
         process.waitUntilExit()
 
         guard process.terminationStatus == 0 else {

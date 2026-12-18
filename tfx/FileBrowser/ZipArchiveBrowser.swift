@@ -1,316 +1,257 @@
 #if os(macOS)
+import Darwin
 import Foundation
 
-struct ZipArchiveLocation: Hashable {
+nonisolated struct ZipArchiveLocation: Hashable {
     let archiveURL: URL
     let innerPath: String
-
-    var isRoot: Bool {
-        innerPath.isEmpty
-    }
+    var isRoot: Bool { innerPath.isEmpty }
 }
 
-struct ZipArchiveEntry {
+nonisolated struct ZipArchiveEntry {
     let path: String
     let isDirectory: Bool
     let size: Int64
     let modified: Date?
 }
 
-enum ZipArchiveBrowserError: LocalizedError {
+nonisolated enum ZipArchiveBrowserError: LocalizedError {
     case invalidArchive(URL)
     case unsupportedWrite
-    case commandFailed(String)
+    case unsupportedFormat
+    case limitExceeded
     case invalidEntry(String)
 
     var errorDescription: String? {
         switch self {
-        case let .invalidArchive(url):
-            return String(localized: "Cannot read zip archive: \(url.path)")
-        case .unsupportedWrite:
-            return String(localized: "Writing into zip archives is not supported.")
-        case let .commandFailed(message):
-            return message.isEmpty ? String(localized: "Zip command failed.") : message
-        case let .invalidEntry(path):
-            return String(localized: "Cannot copy unsafe zip entry: \(path)")
+        case let .invalidArchive(url): return String(localized: "Cannot read zip archive: \(url.path)")
+        case .unsupportedWrite: return String(localized: "Writing into zip archives is not supported.")
+        case .unsupportedFormat: return String(localized: "Unsupported or malformed zip format.")
+        case .limitExceeded: return String(localized: "Zip archive exceeds extraction limits.")
+        case let .invalidEntry(path): return String(localized: "Cannot copy unsafe zip entry: \(path)")
         }
     }
 }
 
-enum ZipArchiveBrowser {
-    nonisolated static func location(for url: URL) -> ZipArchiveLocation? {
+nonisolated enum ZipArchiveBrowser {
+    static func location(for url: URL) -> ZipArchiveLocation? {
         let standardizedURL = url.standardizedFileURL
         let pathComponents = standardizedURL.pathComponents
-        guard !pathComponents.isEmpty else { return nil }
-
         for index in pathComponents.indices {
-            let component = pathComponents[index]
-            guard component.lowercased().hasSuffix(".zip") else { continue }
-
+            guard pathComponents[index].lowercased().hasSuffix(".zip") else { continue }
             let archivePath = NSString.path(withComponents: Array(pathComponents[...index]))
             let archiveURL = URL(fileURLWithPath: archivePath).standardizedFileURL
             guard isZipArchive(archiveURL) else { continue }
-
-            let innerComponents = pathComponents.dropFirst(index + 1)
-            let innerPath = innerComponents.joined(separator: "/")
+            let innerPath = pathComponents.dropFirst(index + 1).joined(separator: "/")
+            guard innerPath.isEmpty || (try? validatedPath(innerPath, directory: false)) != nil else { return nil }
             return ZipArchiveLocation(archiveURL: archiveURL, innerPath: innerPath)
         }
-
         return nil
     }
 
-    nonisolated static func isZipArchive(_ url: URL) -> Bool {
+    static func isZipArchive(_ url: URL) -> Bool {
         guard url.pathExtension.lowercased() == "zip" else { return false }
-
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        var info = stat()
+        return stat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     }
 
-    nonisolated static func virtualURL(archiveURL: URL, innerPath: String) -> URL {
-        let trimmedInnerPath = normalizedInnerPath(innerPath)
-        guard !trimmedInnerPath.isEmpty else {
+    /// Validate the original entry before constructing a URL, which would otherwise normalize dot segments.
+    static func validatedPath(_ rawPath: String, directory: Bool) throws -> String {
+        let path = directory && rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !path.isEmpty, path.utf8.count <= 4096, components.count <= 128,
+              !path.contains("\\"), !path.contains(":"),
+              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && $0.utf8.count <= 255 }) else {
+            throw ZipArchiveBrowserError.invalidEntry(rawPath)
+        }
+        return path
+    }
+
+    static func virtualURL(archiveURL: URL, innerPath: String) -> URL {
+        // All callers construct virtual URLs from entries validated by ZipArchiveReader.
+        guard !innerPath.isEmpty, let path = try? validatedPath(innerPath, directory: false) else {
             return archiveURL.standardizedFileURL
         }
-        return archiveURL.standardizedFileURL.appendingPathComponent(trimmedInnerPath)
+        return archiveURL.standardizedFileURL.appendingPathComponent(path)
     }
 
-    nonisolated static func entries(in directory: URL) throws -> [ZipArchiveEntry] {
+    static func entries(in directory: URL) throws -> [ZipArchiveEntry] {
         guard let location = location(for: directory) else { return [] }
-
-        let allPaths = try listEntryPaths(in: location.archiveURL)
-        let prefix = location.innerPath.isEmpty ? "" : location.innerPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
-        var entriesByName: [String: ZipArchiveEntry] = [:]
-
-        for rawPath in allPaths {
-            let path = normalizedInnerPath(rawPath)
-            guard !path.isEmpty, path.hasPrefix(prefix), path != location.innerPath else { continue }
-
-            let remaining = String(path.dropFirst(prefix.count))
-            guard !remaining.isEmpty else { continue }
-
-            let components = remaining.split(separator: "/", omittingEmptySubsequences: true)
-            guard let firstComponent = components.first else { continue }
-
-            let childPath = prefix + String(firstComponent)
-            let isDirectory = components.count > 1 || rawPath.hasSuffix("/")
-            let key = childPath
-            let previous = entriesByName[key]
-            entriesByName[key] = ZipArchiveEntry(
-                path: childPath,
-                isDirectory: previous?.isDirectory == true || isDirectory,
-                size: isDirectory ? 0 : 0,
-                modified: nil
-            )
+        let reader = try ZipArchiveReader(url: location.archiveURL)
+        let prefix = location.innerPath.isEmpty ? "" : location.innerPath + "/"
+        var entriesByPath: [String: ZipArchiveEntry] = [:]
+        for entry in reader.entries where entry.name.hasPrefix(prefix) && !isAppleDouble(entry.name) {
+            let remaining = entry.name.dropFirst(prefix.count)
+            guard let first = remaining.split(separator: "/").first else { continue }
+            let childPath = prefix + first
+            let isDirectory = entry.isDirectory || remaining.contains("/") || entriesByPath[childPath]?.isDirectory == true
+            entriesByPath[childPath] = ZipArchiveEntry(path: childPath, isDirectory: isDirectory,
+                                                       size: isDirectory ? 0 : Int64(entry.size), modified: nil)
         }
-
-        return entriesByName.values.sorted {
-            if $0.isDirectory != $1.isDirectory {
-                return $0.isDirectory
-            }
+        return entriesByPath.values.sorted {
+            if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
             return $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
     }
 
-    nonisolated static func materializedURL(for virtualURL: URL) throws -> URL {
-        guard let location = location(for: virtualURL), !location.innerPath.isEmpty else {
-            return virtualURL
+    static func canCopyFromArchive(_ url: URL) -> Bool { location(for: url)?.innerPath.isEmpty == false }
+
+    static func materializedURL(for virtualURL: URL, progress: Progress? = nil) throws -> URL {
+        guard let location = location(for: virtualURL), !location.isRoot else { return virtualURL }
+        let reader = try ZipArchiveReader(url: location.archiveURL)
+        guard let entry = reader.entries.first(where: { $0.name == location.innerPath && !$0.isDirectory }),
+              !isAppleDouble(entry.name) else { throw ZipArchiveBrowserError.invalidEntry(location.innerPath) }
+        guard entry.size <= ZipArchiveReader.maxPreviewBytes else { throw ZipArchiveBrowserError.limitExceeded }
+        // Materialize fresh bytes for each request. The private cache has bounded on-disk usage.
+        return try PreviewCache.shared.materialize(name: (entry.name as NSString).lastPathComponent,
+                                                    size: entry.size) { destination in
+            var budget = ZipArchiveReader.maxPreviewBytes
+            try reader.write(entry, to: destination, remainingBudget: &budget, progress: progress)
         }
+    }
 
-        let destination = temporaryRoot(for: location.archiveURL)
-            .appendingPathComponent(location.innerPath)
-        let parent = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    static func totalSize(of virtualURL: URL) -> Int64 {
+        guard let location = location(for: virtualURL), let reader = try? ZipArchiveReader(url: location.archiveURL) else { return 0 }
+        let prefix = location.innerPath + "/"
+        return Int64(reader.entries.filter {
+            !isAppleDouble($0.name) && ($0.name == location.innerPath || $0.name.hasPrefix(prefix))
+        }.reduce(UInt64(0)) { min(ZipArchiveReader.maxExtractedBytes, $0 + $1.size) })
+    }
 
-        if FileManager.default.fileExists(atPath: destination.path) {
-            return destination
+    static func copyVirtualItem(_ virtualURL: URL, into targetDirectory: URL) throws -> [URL] {
+        let destination = uniqueDestination(for: virtualURL.lastPathComponent, in: targetDirectory)
+        return [try copyVirtualItem(virtualURL, to: destination, progress: nil)]
+    }
+
+    static func copyVirtualItem(_ virtualURL: URL, to destination: URL, progress: Progress?) throws -> URL {
+        var budget = ZipArchiveReader.maxExtractedBytes
+        return try copyVirtualItem(virtualURL, to: destination, progress: progress, remainingBudget: &budget)
+    }
+
+    static func copyVirtualItem(_ virtualURL: URL, to destination: URL, progress: Progress?,
+                                remainingBudget: inout UInt64) throws -> URL {
+        guard let location = location(for: virtualURL), !location.isRoot else {
+            throw ZipArchiveBrowserError.invalidEntry(virtualURL.path)
         }
-
-        let data = try entryData(archiveURL: location.archiveURL, entryPath: location.innerPath)
-        try data.write(to: destination, options: .atomic)
+        let targetDirectory = destination.deletingLastPathComponent()
+        guard self.location(for: targetDirectory) == nil else { throw ZipArchiveBrowserError.unsupportedWrite }
+        let reader = try ZipArchiveReader(url: location.archiveURL)
+        let prefix = location.innerPath + "/"
+        let selected = reader.entries.filter {
+            !isAppleDouble($0.name) && ($0.name == location.innerPath || $0.name.hasPrefix(prefix))
+        }
+        guard !selected.isEmpty else { throw ZipArchiveBrowserError.invalidEntry(location.innerPath) }
+        let isDirectory = selected.contains { $0.isDirectory || $0.name.hasPrefix(prefix) }
+        let staging = try SafeFileCopier.makePrivateDirectory(in: targetDirectory)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let payload = staging.appendingPathComponent("payload")
+        if isDirectory {
+            try extractTree(selected, reader: reader, prefix: prefix, to: payload, budget: &remainingBudget, progress: progress)
+        } else {
+            try reader.write(selected[0], to: payload, remainingBudget: &remainingBudget, progress: progress)
+        }
+        try reader.checkExtractionDeadline(progress)
+        try SafeFileCopier.renameExclusive(payload, destination)
         return destination
     }
 
-    nonisolated static func copyVirtualItem(_ virtualURL: URL, into targetDirectory: URL) throws -> [URL] {
-        guard let archiveLocation = location(for: virtualURL), !archiveLocation.innerPath.isEmpty else {
-            return []
-        }
-        if location(for: targetDirectory) != nil {
-            throw ZipArchiveBrowserError.unsupportedWrite
-        }
+    static func extractArchive(_ archiveURL: URL, to destination: URL) throws {
+        let reader = try ZipArchiveReader(url: archiveURL)
+        let staging = try SafeFileCopier.makePrivateDirectory(in: destination.deletingLastPathComponent())
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let payload = staging.appendingPathComponent("payload", isDirectory: true)
+        var budget = ZipArchiveReader.maxExtractedBytes
+        // AppleDouble metadata is kept as ordinary files on full extraction.
+        try extractTree(reader.entries, reader: reader, prefix: "", to: payload, budget: &budget)
+        try SafeFileCopier.renameExclusive(payload, destination)
+    }
 
-        let selectedName = URL(fileURLWithPath: archiveLocation.innerPath).lastPathComponent
-        guard !selectedName.isEmpty, !selectedName.contains("/") else {
-            throw ZipArchiveBrowserError.invalidEntry(archiveLocation.innerPath)
-        }
-
-        let entries = try listEntryPaths(in: archiveLocation.archiveURL)
-        let selectedPrefix = archiveLocation.innerPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
-        let selectedIsDirectory = entries.contains { $0.hasPrefix(selectedPrefix) }
-        let pathsToCopy: [String]
-
-        if selectedIsDirectory {
-            pathsToCopy = entries
-                .map { normalizedInnerPath($0) }
-                .filter { $0.hasPrefix(selectedPrefix) && !$0.hasSuffix("/") }
-        } else {
-            pathsToCopy = [archiveLocation.innerPath]
-        }
-
-        let rootDestination = selectedIsDirectory
-            ? uniqueDestination(for: selectedName, in: targetDirectory)
-            : nil
-        var copiedURLs: [URL] = []
-        for entryPath in pathsToCopy {
-            let destination: URL
-            if selectedIsDirectory {
-                destination = rootDestination!
-                    .appendingPathComponent(String(entryPath.dropFirst(selectedPrefix.count)))
-            } else {
-                destination = targetDirectory.appendingPathComponent(selectedName)
+    private static func extractTree(_ entries: [ZipArchiveReader.Entry], reader: ZipArchiveReader, prefix: String,
+                                    to root: URL, budget: inout UInt64, progress: Progress? = nil) throws {
+        guard mkdir(root.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try reader.applyQuarantine(to: root)
+        var directories: Set<String> = [""]
+        for entry in entries {
+            try reader.checkExtractionDeadline(progress)
+            if !entry.name.hasPrefix(prefix) { continue } // The selected directory's own marker.
+            let relative = String(entry.name.dropFirst(prefix.count))
+            guard !relative.isEmpty else { continue }
+            let components = relative.split(separator: "/").map(String.init)
+            var directory = root
+            var path = ""
+            for component in (entry.isDirectory ? components : Array(components.dropLast())) {
+                path += path.isEmpty ? component : "/" + component
+                directory.appendPathComponent(component, isDirectory: true)
+                if directories.insert(path).inserted {
+                    // An existing node here is a case/Unicode collision or contradictory directory entry.
+                    guard mkdir(directory.path, 0o700) == 0 else { throw ZipArchiveBrowserError.invalidEntry(entry.name) }
+                    try reader.applyQuarantine(to: directory)
+                }
             }
-
-            try validateDestination(destination, inside: targetDirectory, entryPath: entryPath)
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-            let finalDestination = selectedIsDirectory
-                ? destination
-                : uniqueDestination(for: destination.lastPathComponent, in: destination.deletingLastPathComponent())
-            let data = try entryData(archiveURL: archiveLocation.archiveURL, entryPath: entryPath)
-            try data.write(to: finalDestination, options: .atomic)
-            copiedURLs.append(finalDestination)
-        }
-
-        if selectedIsDirectory, copiedURLs.isEmpty {
-            let destination = rootDestination ?? uniqueDestination(for: selectedName, in: targetDirectory)
-            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-            copiedURLs.append(destination)
-        }
-
-        return copiedURLs
-    }
-
-    nonisolated static func canCopyFromArchive(_ url: URL) -> Bool {
-        location(for: url)?.innerPath.isEmpty == false
-    }
-
-    nonisolated private static func listEntryPaths(in archiveURL: URL) throws -> [String] {
-        let output = try runUnzip(arguments: ["-Z", "-1", archiveURL.path])
-        return output
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .filter { !$0.isEmpty && !$0.hasPrefix("__MACOSX/") }
-    }
-
-    nonisolated private static func entryData(archiveURL: URL, entryPath: String) throws -> Data {
-        try runUnzipData(arguments: ["-p", archiveURL.path, entryPath])
-    }
-
-    nonisolated private static func runUnzip(arguments: [String]) throws -> String {
-        let data = try runUnzipData(arguments: arguments)
-        return String(data: data, encoding: .utf8) ?? ""
-    }
-
-    nonisolated private static func runUnzipData(arguments: [String]) throws -> Data {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = arguments
-
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
-
-        do {
-            try process.run()
-        } catch {
-            throw ZipArchiveBrowserError.invalidArchive(URL(fileURLWithPath: arguments.dropFirst().first ?? ""))
-        }
-
-        // Drain BOTH pipes before waiting on the process. A
-        // 64 KB kernel pipe buffer filling up while we sit in
-        // `waitUntilExit()` blocks `unzip`'s writes forever —
-        // a guaranteed deadlock for archives whose listing or
-        // extracted entry exceeds the buffer. stderr is drained
-        // concurrently so a chatty-warnings run can't wedge the
-        // stdout read either.
-        let errorBuffer = PipeDrainBuffer()
-        let errorHandle = errorPipe.fileHandleForReading
-        let drainGroup = DispatchGroup()
-        DispatchQueue.global(qos: .utility).async(group: drainGroup) {
-            errorBuffer.data = errorHandle.readDataToEndOfFile()
-        }
-        let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        drainGroup.wait()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            let message = String(data: errorBuffer.data, encoding: .utf8) ?? ""
-            throw ZipArchiveBrowserError.commandFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-
-        return outputData
-    }
-
-    nonisolated private static func temporaryRoot(for archiveURL: URL) -> URL {
-        let archiveKey = archiveURL.path
-            .data(using: .utf8)?
-            .base64EncodedString()
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-            ?? UUID().uuidString
-
-        return FileManager.default.temporaryDirectory
-            .appendingPathComponent("tfx-zip-preview", isDirectory: true)
-            .appendingPathComponent(archiveKey, isDirectory: true)
-    }
-
-    nonisolated private static func normalizedInnerPath(_ path: String) -> String {
-        path
-            .split(separator: "/", omittingEmptySubsequences: true)
-            .map(String.init)
-            .joined(separator: "/")
-    }
-
-    nonisolated private static func validateDestination(_ destination: URL, inside targetDirectory: URL, entryPath: String) throws {
-        let targetPath = targetDirectory.standardizedFileURL.path
-        let destinationPath = destination.standardizedFileURL.path
-        guard destinationPath == targetPath || destinationPath.hasPrefix(targetPath + "/") else {
-            throw ZipArchiveBrowserError.invalidEntry(entryPath)
+            if !entry.isDirectory {
+                try reader.write(entry, to: root.appendingPathComponent(relative), remainingBudget: &budget, progress: progress)
+            }
         }
     }
 
-    nonisolated private static func uniqueDestination(for fileName: String, in directory: URL) -> URL {
-        let baseURL = directory.appendingPathComponent(fileName)
-        guard FileManager.default.fileExists(atPath: baseURL.path) else {
-            return baseURL
-        }
+    private static func isAppleDouble(_ path: String) -> Bool { path == "__MACOSX" || path.hasPrefix("__MACOSX/") }
 
-        let name = (fileName as NSString).deletingPathExtension
-        let pathExtension = (fileName as NSString).pathExtension
-
+    private static func uniqueDestination(for name: String, in directory: URL) -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var candidate = directory.appendingPathComponent(name)
         var index = 2
-        while true {
-            let candidateName: String
-            if pathExtension.isEmpty {
-                candidateName = "\(name) \(index)"
-            } else {
-                candidateName = "\(name) \(index).\(pathExtension)"
-            }
-
-            let candidateURL = directory.appendingPathComponent(candidateName)
-            if !FileManager.default.fileExists(atPath: candidateURL.path) {
-                return candidateURL
-            }
+        var info = stat()
+        while lstat(candidate.path, &info) == 0 {
+            let alternate = ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
+            candidate = directory.appendingPathComponent(alternate)
             index += 1
         }
+        return candidate
     }
 }
 
-/// Reference box for collecting pipe output on a background
-/// drain queue — closures can't capture `var Data` inout, and
-/// the `DispatchGroup.wait()` before any read provides the
-/// happens-before edge that makes the single write visible.
-nonisolated private final class PipeDrainBuffer: @unchecked Sendable {
-    nonisolated(unsafe) var data = Data()
+/// Each extraction creates a unique private directory. No path derived from an
+/// archive's filename can resolve to content in a previous materialization.
+private nonisolated final class PreviewCache: @unchecked Sendable {
+    static let shared = PreviewCache()
+    private let lock = NSLock()
+    private let maxBytes: UInt64 = 256 * 1024 * 1024
+    private let maxCount = 64
+    private var cached: [(url: URL, size: UInt64)] = []
+    private var totalBytes: UInt64 = 0
+
+    init() { atexit { PreviewCache.shared.cleanup() } }
+
+    func materialize(name: String, size: UInt64, write: (URL) throws -> Void) throws -> URL {
+        lock.lock()
+        defer { lock.unlock() }
+        while totalBytes + size > maxBytes || cached.count >= maxCount {
+            let oldest = cached[0]
+            do { try FileManager.default.removeItem(at: oldest.url) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile { }
+            cached.removeFirst()
+            totalBytes -= oldest.size
+        }
+        let directory = try SafeFileCopier.makePrivateDirectory(in: FileManager.default.temporaryDirectory)
+        let destination = directory.appendingPathComponent(name)
+        do { try write(destination) }
+        catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        cached.append((directory, size))
+        totalBytes += size
+        return destination
+    }
+
+    private func cleanup() {
+        lock.lock()
+        defer { lock.unlock() }
+        for item in cached { try? FileManager.default.removeItem(at: item.url) }
+        cached.removeAll()
+        totalBytes = 0
+    }
 }
 #endif

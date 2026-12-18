@@ -1,0 +1,114 @@
+#if os(macOS)
+import Foundation
+import Testing
+import zlib
+@testable import tfx
+
+@Suite("ZipArchiveBrowser")
+struct ZipArchiveBrowserTests {
+    /// Minimal stored ZIP fixture. Header names are supplied verbatim so malformed
+    /// paths and oversized declarations can be tested without external tools.
+    private func makeZip(_ entries: [(name: String, body: Data, declaredSize: UInt32?)], at url: URL) throws {
+        var archive = Data()
+        var central = Data()
+        for entry in entries {
+            let name = Data(entry.name.utf8)
+            let size = entry.declaredSize ?? UInt32(entry.body.count)
+            let crc = UInt32(entry.body.withUnsafeBytes { crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt(entry.body.count)) })
+            let offset = UInt32(archive.count)
+            archive.le32(0x04034b50)
+            archive.le16(20); archive.le16(0x0800); archive.le16(0)
+            archive.le16(0); archive.le16(0)
+            archive.le32(crc); archive.le32(UInt32(entry.body.count)); archive.le32(size)
+            archive.le16(UInt16(name.count)); archive.le16(0)
+            archive.append(name); archive.append(entry.body)
+            central.le32(0x02014b50)
+            central.le16(20); central.le16(20); central.le16(0x0800); central.le16(0)
+            central.le16(0); central.le16(0)
+            central.le32(crc); central.le32(UInt32(entry.body.count)); central.le32(size)
+            central.le16(UInt16(name.count)); central.le16(0); central.le16(0)
+            central.le16(0); central.le16(0); central.le32(0); central.le32(offset)
+            central.append(name)
+        }
+        let centralOffset = UInt32(archive.count)
+        archive.append(central)
+        archive.le32(0x06054b50)
+        archive.le16(0); archive.le16(0)
+        archive.le16(UInt16(entries.count)); archive.le16(UInt16(entries.count))
+        archive.le32(UInt32(central.count)); archive.le32(centralOffset); archive.le16(0)
+        try archive.write(to: url)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        return root
+    }
+
+    @Test func rejectsUnsafePathsBeforeListingOrExtraction() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("bad.zip")
+        let destination = root.appendingPathComponent("output")
+        let sentinel = root.appendingPathComponent("sentinel")
+        try Data([1]).write(to: sentinel)
+        for name in ["folder/../sentinel", "/absolute", "folder/./file", "folder//file", "C:/file", "folder\\file", "folder/file\nother"] {
+            try makeZip([(name, Data([2]), nil)], at: archive)
+            #expect(throws: ZipArchiveBrowserError.self) { try ZipArchiveBrowser.entries(in: archive) }
+            #expect(throws: ZipArchiveBrowserError.self) { try ZipArchiveBrowser.extractArchive(archive, to: destination) }
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            #expect(try Data(contentsOf: sentinel) == Data([1]))
+        }
+    }
+
+    @Test func literalNamesAndEmptyDirectoriesAndNoClobber() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("archive.zip")
+        try makeZip([("folder/a[1].txt", Data([1]), nil), ("folder/empty/", Data(), nil),
+                     ("folder/a1.txt", Data([2]), nil)], at: archive)
+        let directory = archive.appendingPathComponent("folder")
+        #expect(try ZipArchiveBrowser.entries(in: directory).count == 3)
+        let destination = root.appendingPathComponent("output")
+        try ZipArchiveBrowser.extractArchive(archive, to: destination)
+        let literal = destination.appendingPathComponent("folder/a[1].txt")
+        #expect(try Data(contentsOf: literal) == Data([1]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.appendingPathComponent("folder/empty").path).isEmpty)
+        try Data([3]).write(to: literal)
+        #expect(throws: Error.self) { try ZipArchiveBrowser.extractArchive(archive, to: destination) }
+        #expect(try Data(contentsOf: literal) == Data([3]))
+        let preview = try ZipArchiveBrowser.materializedURL(for: directory.appendingPathComponent("a[1].txt"))
+        defer { try? FileManager.default.removeItem(at: preview.deletingLastPathComponent()) }
+        #expect(try Data(contentsOf: preview) == Data([1]))
+        try makeZip([("folder/a[1].txt", Data([4]), nil)], at: archive)
+        let fresh = try ZipArchiveBrowser.materializedURL(for: directory.appendingPathComponent("a[1].txt"))
+        defer { try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent()) }
+        #expect(preview != fresh)
+        #expect(try Data(contentsOf: fresh) == Data([4]))
+    }
+
+    @Test func oversizedAndPartiallyWrittenArchivesNeverPublish() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("archive.zip")
+        try makeZip([("folder/good.txt", Data([1]), nil), ("folder/large.txt", Data([2]), 1_000_000_000)], at: archive)
+        let destination = root.appendingPathComponent("output")
+        #expect(throws: ZipArchiveBrowserError.self) { try ZipArchiveBrowser.extractArchive(archive, to: destination) }
+        #expect(throws: ZipArchiveBrowserError.self) {
+            try ZipArchiveBrowser.materializedURL(for: archive.appendingPathComponent("folder/large.txt"))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["archive.zip"])
+    }
+}
+
+private extension Data {
+    mutating func le16(_ value: UInt16) {
+        append(UInt8(truncatingIfNeeded: value))
+        append(UInt8(truncatingIfNeeded: value >> 8))
+    }
+    mutating func le32(_ value: UInt32) {
+        le16(UInt16(truncatingIfNeeded: value))
+        le16(UInt16(truncatingIfNeeded: value >> 16))
+    }
+}
+#endif

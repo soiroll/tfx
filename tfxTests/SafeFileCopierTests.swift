@@ -91,6 +91,72 @@ struct SafeFileCopierTests {
         #expect(linkTarget == "real.txt")
     }
 
+    @Test func changedSourceIsNeverRemovedAfterPublication() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("destination")
+        try Data([1]).write(to: source)
+        let snapshot = try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false,
+                                                     progress: Progress(), requireMoveSafe: true)
+        try Data([2, 3]).write(to: source)
+        #expect(throws: Error.self) {
+            try SafeFileCopier.removeVerifiedSource(source, snapshot: snapshot, progress: Progress())
+        }
+        #expect(try Data(contentsOf: source) == Data([2, 3]))
+        #expect(try Data(contentsOf: destination) == Data([1]))
+    }
+
+    @Test func changedDestinationNeverAuthorizesSourceRemoval() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("destination")
+        try Data([1]).write(to: source)
+        let receipt = try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false,
+                                                    progress: Progress(), requireMoveSafe: true)
+        try Data([8, 9]).write(to: destination, options: .atomic)
+        #expect(throws: Error.self) {
+            try SafeFileCopier.removeVerifiedSource(source, snapshot: receipt, progress: Progress())
+        }
+        #expect(try Data(contentsOf: source) == Data([1]))
+        #expect(try Data(contentsOf: destination) == Data([8, 9]))
+    }
+
+    @Test func metadataAndInternalHardLinksArePreserved() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        let original = source.appendingPathComponent("original")
+        try Data([1, 2, 3]).write(to: original)
+        try #require(link(original.path, source.appendingPathComponent("alias").path) == 0)
+        let metadata = Data([4, 5, 6])
+        try #require(metadata.withUnsafeBytes {
+            setxattr(original.path, "com.tfx.fixture", $0.baseAddress, metadata.count, 0, 0)
+        } == 0)
+        let destination = root.appendingPathComponent("destination")
+        try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false,
+                                       progress: Progress(), requireMoveSafe: true)
+        let copied = destination.appendingPathComponent("original")
+        let alias = destination.appendingPathComponent("alias")
+        var copiedInfo = stat()
+        var aliasInfo = stat()
+        try #require(lstat(copied.path, &copiedInfo) == 0)
+        try #require(lstat(alias.path, &aliasInfo) == 0)
+        #expect(copiedInfo.st_ino == aliasInfo.st_ino)
+        var actual = Data(count: metadata.count)
+        #expect(actual.withUnsafeMutableBytes {
+            getxattr(copied.path, "com.tfx.fixture", $0.baseAddress, metadata.count, 0, 0)
+        } == metadata.count)
+        #expect(actual == metadata)
+        #expect(throws: SafeFileCopierError.self) {
+            try SafeFileCopier.publishCopy(from: original, to: root.appendingPathComponent("single"), replacing: false,
+                                           progress: Progress(), requireMoveSafe: true)
+        }
+        #expect(FileManager.default.fileExists(atPath: original.path))
+    }
+
     @Test
     func preservesPermissionsAndDates() throws {
         let root = try makeFixtureDirectory()

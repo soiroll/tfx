@@ -30,6 +30,14 @@ extension FileBrowserModel {
             setInternalClipboard(nil)
             return nil
         }
+        if clipboard.operation == .move {
+            guard let current = FileBrowserExternalActions.fileClipboardFromPasteboard(),
+                  current.operation == .move,
+                  current.urls.map(\.standardizedFileURL) == clipboard.urls.map(\.standardizedFileURL) else {
+                setInternalClipboard(nil)
+                return nil
+            }
+        }
         return clipboard
     }
 
@@ -95,11 +103,6 @@ extension FileBrowserModel {
             clipboard = FileClipboard(urls: clipboard.urls, operation: forcedOperation)
         }
 
-        guard !clipboard.urls.contains(where: { ZipArchiveBrowser.canCopyFromArchive($0) }) else {
-            pasteArchiveClipboard(clipboard, into: targetDirectory)
-            return
-        }
-
         do {
             guard let plan = try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: targetDirectory) else { return }
 
@@ -121,27 +124,6 @@ extension FileBrowserModel {
                 )
                 self.notifyDirectoriesChanged(Array(plan.affectedDirectories), removedURLs: removed)
             }
-        } catch {
-            show(error)
-            reload()
-        }
-    }
-
-    private func pasteArchiveClipboard(_ clipboard: FileClipboard, into targetDirectory: URL) {
-        do {
-            guard let result = try FileBrowserFileOperations.paste(clipboard, into: targetDirectory) else { return }
-
-            if result.shouldClearClipboard {
-                setInternalClipboard(nil)
-            }
-
-            refreshFolderChildren(targetDirectory)
-            updateCurrentDirectoryItems(
-                adding: result.pastedURLs,
-                removing: result.removedURLs,
-                selecting: result.pastedURLs
-            )
-            notifyDirectoriesChanged(Array(result.affectedDirectories))
         } catch {
             show(error)
             reload()

@@ -82,6 +82,7 @@ struct FileOperationRequest {
     let sourceURL: URL
     let destinationURL: URL
     let shouldReplaceDestination: Bool
+    var expectedReplacement: SafeFileCopier.FileStamp? = nil
 }
 
 struct FileMouseRangeSelectionState {
@@ -101,7 +102,7 @@ struct FileDragItem {
 }
 
 enum FileConflictDecision {
-    case use(URL, shouldReplace: Bool)
+    case use(URL, shouldReplace: Bool, expectedReplacement: SafeFileCopier.FileStamp? = nil)
     case skip
     case cancel
 }
