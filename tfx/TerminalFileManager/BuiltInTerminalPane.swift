@@ -62,6 +62,9 @@ struct BuiltInTerminalPane: View {
                     .foregroundStyle(theme.headerForeground)
 
                 Spacer(minLength: 8)
+                if let status = model.pathDropStatus {
+                    pathDropStatus(status)
+                }
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
@@ -101,6 +104,26 @@ struct BuiltInTerminalPane: View {
             Rectangle()
                 .stroke(isPathDropTarget ? theme.paneBorderKeyboardTarget : theme.paneBorderActive, lineWidth: isPathDropTarget ? 2 : 1)
         )
+    }
+
+    private func pathDropStatus(_ status: BuiltInTerminalModel.PathDropStatus) -> some View {
+        let message: LocalizedStringKey
+        switch status {
+        case .copied:
+            message = "Paths copied. Paste to insert."
+        case .commandCopied:
+            message = "Command copied. Paste and run manually."
+        case .invalid:
+            message = "Drop rejected: invalid file paths."
+        case .copyFailed:
+            message = "Could not copy file paths."
+        }
+        return Text(message)
+            .font(design.fonts.swiftUIFont(for: .caption))
+            .foregroundStyle(theme.headerForeground)
+            .lineLimit(1)
+            .layoutPriority(1)
+            .help(message)
     }
 
     private var outputView: some View {
@@ -219,14 +242,26 @@ private struct BuiltInTerminalPathDropDelegate: DropDelegate {
         guard validateDrop(info: info) else { return false }
 
         activate()
-        return FileBrowserDropProviderLoader.loadFileURLs(
-            from: info.itemProviders(for: [UTType.fileURL.identifier]),
-            onError: { _ in },
-            onURL: { url in
-                model.insertPaths([url])
-                activate()
+        let providers = info.itemProviders(for: [UTType.fileURL.identifier])
+        guard !providers.isEmpty else { return false }
+        var urls = [URL?](repeating: nil, count: providers.count)
+        var completed = 0
+        for (index, provider) in providers.enumerated() {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                DispatchQueue.main.async {
+                    completed += 1
+                    if error == nil {
+                        urls[index] = FileBrowserDropItemDecoder.url(from: item)
+                    }
+                    if completed == providers.count {
+                        let collected = urls.compactMap { $0 }
+                        model.insertPaths(collected.count == providers.count ? collected : [])
+                        activate()
+                    }
+                }
             }
-        )
+        }
+        return true
     }
 }
 #endif

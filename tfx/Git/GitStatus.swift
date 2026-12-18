@@ -64,11 +64,31 @@ enum GitFileStatus: Int, Comparable {
 /// trailing slash for directories, which would otherwise miss a lookup.
 struct GitRepositoryStatus {
     let workTreeRoot: URL
+    /// The pane may reach the repository through a symlink. Resolve the
+    /// scope once per status read instead of touching disk for every row.
+    let lookupDirectory: String
+    let canonicalLookupDirectory: String
     /// Short branch name, or `nil` for detached HEAD. When detached,
     /// `detachedHeadShortSHA` carries a 7-char SHA for display.
     let branch: String?
     let detachedHeadShortSHA: String?
     let fileStatus: [String: GitFileStatus]
+
+    nonisolated init(
+        workTreeRoot: URL,
+        lookupDirectory: String? = nil,
+        canonicalLookupDirectory: String? = nil,
+        branch: String?,
+        detachedHeadShortSHA: String?,
+        fileStatus: [String: GitFileStatus]
+    ) {
+        self.workTreeRoot = workTreeRoot
+        self.lookupDirectory = lookupDirectory ?? Self.normalize(workTreeRoot.path)
+        self.canonicalLookupDirectory = canonicalLookupDirectory ?? Self.normalize(workTreeRoot.path)
+        self.branch = branch
+        self.detachedHeadShortSHA = detachedHeadShortSHA
+        self.fileStatus = fileStatus
+    }
 
     /// Status to surface for one row in the file list. Returns nil for
     /// untouched / clean files so the badge column stays empty.
@@ -77,7 +97,11 @@ struct GitRepositoryStatus {
         // ends in `/` still matches the path Git printed (which never
         // carries the trailing slash for the file in `git status`,
         // though it does for untracked directories — see normalize).
-        fileStatus[Self.normalize(url.path)]
+        let path = Self.normalize(url.path)
+        if lookupDirectory != canonicalLookupDirectory, path.hasPrefix(lookupDirectory + "/") {
+            return fileStatus[canonicalLookupDirectory + String(path.dropFirst(lookupDirectory.count))]
+        }
+        return fileStatus[path]
     }
 
     nonisolated static func normalize(_ path: String) -> String {

@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 
 struct UserCommand: Identifiable, Equatable {
@@ -79,9 +80,11 @@ final class UserCommandStore: ObservableObject {
     func reload() {
         do {
             commands = try UserCommandConfigurationLoader.load()
+            UserCommandApprovalStore.shared.retainApprovals(for: commands)
             configurationError = nil
         } catch {
             commands = []
+            UserCommandApprovalStore.shared.revokeAll()
             configurationError = error.localizedDescription
         }
     }
@@ -118,7 +121,7 @@ enum UserCommandConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> [UserCommand] {
         let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
 
-        let source = try String(contentsOf: configURL, encoding: .utf8)
+        let source = try DesignConfigurationLoader.readSource(at: configURL)
         return try parse(source)
     }
 
@@ -439,6 +442,61 @@ enum UserCommandConfigurationError: LocalizedError {
     }
 }
 
+@MainActor
+final class UserCommandApprovalStore {
+    static let shared = UserCommandApprovalStore()
+    private let defaults: UserDefaults
+    private let key = "approvedUserCommands.v1"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func isApproved(_ command: UserCommand, shellPath: String) -> Bool {
+        approvals[command.name] == fingerprint(command, shellPath: shellPath)
+    }
+
+    func approve(_ command: UserCommand, shellPath: String) {
+        var updated = approvals
+        updated[command.name] = fingerprint(command, shellPath: shellPath)
+        defaults.set(updated, forKey: key)
+    }
+
+    func retainApprovals(for commands: [UserCommand]) {
+        let existing = approvals
+        var retained: [String: String] = [:]
+        for command in commands {
+            guard let shellPath = try? UserCommandRunner.shellPath(for: command),
+                  let approval = existing[command.name],
+                  approval == fingerprint(command, shellPath: shellPath) else { continue }
+            retained[command.name] = approval
+        }
+        if retained != existing { defaults.set(retained, forKey: key) }
+    }
+
+    func revokeAll() {
+        defaults.removeObject(forKey: key)
+    }
+
+    private var approvals: [String: String] {
+        defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    private func fingerprint(_ command: UserCommand, shellPath: String) -> String {
+        let fields = [command.name, command.run, shellPath, command.shell ?? "", command.target.rawValue,
+                      command.selection.rawValue, String(command.requireGit), String(command.terminal),
+                      command.shortcut?.displayString ?? "", String(command.extensions.count)] + command.extensions.sorted()
+        var digest = SHA256()
+        for field in fields {
+            let bytes = Data(field.utf8)
+            var count = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &count) { digest.update(bufferPointer: $0) }
+            digest.update(data: bytes)
+        }
+        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 enum UserCommandRunner {
     struct Invocation {
         let executableURL: URL
@@ -448,25 +506,42 @@ enum UserCommandRunner {
     }
 
     @MainActor
+    @discardableResult
     static func execute(
         _ command: UserCommand,
         selection: [FileItem],
         currentDirectory: URL,
         terminalModel: BuiltInTerminalModel?,
+        approvalStore: UserCommandApprovalStore? = nil,
         onError: @escaping (Error) -> Void
-    ) {
+    ) -> Bool {
         do {
-            let scriptsDirectory = try UserCommandConfigurationLoader.scriptsDirectory()
+            let scriptsDirectory = DesignConfigurationLoader.configFileURL()
+                .deletingLastPathComponent().appendingPathComponent("scripts", isDirectory: true)
             let invocation = try invocation(
                 for: command,
                 selection: selection,
                 currentDirectory: currentDirectory,
                 scriptsDirectory: scriptsDirectory
             )
+            let shellPath = invocation.executableURL.path
+            let approvals = approvalStore ?? .shared
+            if !approvals.isApproved(command, shellPath: shellPath) {
+                guard requestApproval(command, shellPath: shellPath) else { return false }
+                approvals.approve(command, shellPath: shellPath)
+            }
+            if command.run.contains("{scripts}") {
+                _ = try UserCommandConfigurationLoader.scriptsDirectory()
+            }
             let process = Process()
             process.executableURL = invocation.executableURL
             process.arguments = invocation.arguments
             process.currentDirectoryURL = invocation.workingDirectory
+            // Preserve the command's regular environment for shell expansion,
+            // but do not source shell startup files selected through env vars.
+            let startupVariables: Set<String> = ["ENV", "BASH_ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS"]
+            process.environment = ProcessInfo.processInfo.environment.filter { !startupVariables.contains($0.key) }
+            process.standardInput = FileHandle.nullDevice
 
             if command.terminal, let terminalModel {
                 try executeCapturingOutput(
@@ -475,15 +550,43 @@ enum UserCommandRunner {
                     invocation: invocation,
                     terminalModel: terminalModel
                 )
-                return
+            } else {
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                try process.run()
             }
-
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
+            return true
         } catch {
             onError(error)
+            return false
         }
+    }
+
+    @MainActor
+    private static func requestApproval(_ command: UserCommand, shellPath: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Approve user command?")
+        alert.informativeText = String(localized: "\(command.name) will run with your account's permissions using \(shellPath). Review the configured command before allowing it to run from menus or shortcuts.")
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .bezelBorder
+        let textView = NSTextView(frame: scrollView.bounds)
+        textView.string = command.run
+        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.isEditable = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.minSize = NSSize(width: 0, height: scrollView.contentSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        scrollView.documentView = textView
+        alert.accessoryView = scrollView
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Approve and Run"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @MainActor
@@ -494,34 +597,38 @@ enum UserCommandRunner {
         terminalModel: BuiltInTerminalModel
     ) throws {
         let outputPipe = Pipe()
-        let errorPipe = Pipe()
         process.standardOutput = outputPipe
-        process.standardError = errorPipe
+        process.standardError = outputPipe
+        try process.run()
         terminalModel.appendUserCommandOutput("$ \(command.name)\n# cwd: \(invocation.workingDirectory.path)\n")
 
-        outputPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor in
-                terminalModel.appendUserCommandOutput(text)
+        // Drain both streams completely. A short-lived process can terminate
+        // before a readability callback runs, so clearing handlers at process
+        // termination would discard its final output.
+        DispatchQueue.global(qos: .utility).async {
+            let output = outputPipe.fileHandleForReading
+            while true {
+                let data = output.availableData
+                if data.isEmpty { break }
+                let text = String(decoding: data, as: UTF8.self)
+                DispatchQueue.main.sync {
+                    terminalModel.appendUserCommandOutput(text)
+                }
             }
-        }
-        errorPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor in
-                terminalModel.appendUserCommandOutput(text)
-            }
-        }
-        process.terminationHandler = { _ in
-            outputPipe.fileHandleForReading.readabilityHandler = nil
-            errorPipe.fileHandleForReading.readabilityHandler = nil
-            Task { @MainActor in
+            try? output.close()
+            process.waitUntilExit()
+            DispatchQueue.main.async {
                 terminalModel.appendUserCommandOutput("\n")
             }
         }
+    }
 
-        try process.run()
+    static func shellPath(for command: UserCommand) throws -> String {
+        let shell = command.shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        guard ["/bin/sh", "/bin/bash", "/bin/zsh"].contains(shell) else {
+            throw UserCommandExecutionError.unsupportedShell
+        }
+        return shell
     }
 
     private static func invocation(
@@ -530,33 +637,35 @@ enum UserCommandRunner {
         currentDirectory: URL,
         scriptsDirectory: URL
     ) throws -> Invocation {
-        let shellCommandLine = command.shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let shellParts = splitShellCommandLine(shellCommandLine)
-        let shellPath = shellParts.first ?? "/bin/zsh"
-        let shellArguments = Array(shellParts.dropFirst())
+        let shellPath = try shellPath(for: command)
         let workingDirectory = workingDirectory(selection: selection, currentDirectory: currentDirectory)
-        let body = buildCommandBody(
-            command.run,
-            selection: selection,
-            currentDirectory: currentDirectory,
-            scriptsDirectory: scriptsDirectory
-        )
-
-        if body.contains("\n") {
-            let scriptURL = try writeTemporaryScript(body, shellPath: shellPath)
-            return Invocation(
-                executableURL: URL(fileURLWithPath: shellPath),
-                arguments: shellArguments + scriptArguments(shellPath: shellPath, scriptURL: scriptURL),
-                workingDirectory: workingDirectory,
-                commandBody: body
-            )
+        let firstURL = selection.first?.url ?? currentDirectory
+        let firstDirectory = selection.first.map { $0.url.deletingLastPathComponent() } ?? currentDirectory
+        let paths = selection.isEmpty ? [currentDirectory.path] : selection.map { $0.url.path }
+        let values = [
+            "{scripts}": [scriptsDirectory.path],
+            "{paths}": paths,
+            "{path}": [firstURL.path],
+            "{cwd}": [currentDirectory.path],
+            "{dir}": [firstDirectory.path],
+            "{name}": [firstURL.lastPathComponent],
+            "{stem}": [firstURL.deletingPathExtension().lastPathComponent],
+            "{ext}": [firstURL.pathExtension]
+        ]
+        let compiled = try UserCommandTemplate.compile(command.run, values: values)
+        let startupArguments: [String]
+        switch shellPath {
+        case "/bin/zsh": startupArguments = ["-f"]
+        case "/bin/bash": startupArguments = ["--noprofile", "--norc"]
+        default: startupArguments = []
         }
-
+        // The shell accepts multi-line code directly with -c. Passing the
+        // values after argv[0] avoids both script injection and temporary files.
         return Invocation(
             executableURL: URL(fileURLWithPath: shellPath),
-            arguments: shellArguments + ["-lc", body],
+            arguments: startupArguments + ["-c", compiled.body, "tfx-user-command"] + compiled.arguments,
             workingDirectory: workingDirectory,
-            commandBody: body
+            commandBody: compiled.body
         )
     }
 
@@ -574,57 +683,6 @@ enum UserCommandRunner {
         )
     }
 
-    private static func buildCommandBody(
-        _ source: String,
-        selection: [FileItem],
-        currentDirectory: URL,
-        scriptsDirectory: URL
-    ) -> String {
-        let firstURL = selection.first?.url ?? currentDirectory
-        let firstDirectory = selection.first.map { $0.url.deletingLastPathComponent() } ?? currentDirectory
-        let paths = selection.isEmpty ? shellQuote(currentDirectory.path) : selection.map { shellQuote($0.url.path) }.joined(separator: " ")
-        let name = firstURL.lastPathComponent
-        let stem = firstURL.deletingPathExtension().lastPathComponent
-        let ext = firstURL.pathExtension
-
-        return expandEnvironmentVariables(source)
-            .replacingOccurrences(of: "{scripts}", with: scriptsDirectory.path)
-            .replacingOccurrences(of: "{paths}", with: paths)
-            .replacingOccurrences(of: "{path}", with: shellQuote(firstURL.path))
-            .replacingOccurrences(of: "{cwd}", with: shellQuote(currentDirectory.path))
-            .replacingOccurrences(of: "{dir}", with: shellQuote(firstDirectory.path))
-            .replacingOccurrences(of: "{name}", with: shellQuote(name))
-            .replacingOccurrences(of: "{stem}", with: shellQuote(stem))
-            .replacingOccurrences(of: "{ext}", with: shellQuote(ext))
-    }
-
-    private static func writeTemporaryScript(_ body: String, shellPath: String) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tfx", isDirectory: true)
-            .appendingPathComponent("commands", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let scriptURL = directory.appendingPathComponent("command-\(UUID().uuidString)\(scriptExtension(shellPath: shellPath))")
-        try body.write(to: scriptURL, atomically: true, encoding: .utf8)
-        return scriptURL
-    }
-
-    private static func scriptExtension(shellPath: String) -> String {
-        let name = URL(fileURLWithPath: shellPath).lastPathComponent.lowercased()
-        if name.contains("pwsh") || name.contains("powershell") {
-            return ".ps1"
-        }
-        return ".sh"
-    }
-
-    private static func scriptArguments(shellPath: String, scriptURL: URL) -> [String] {
-        let name = URL(fileURLWithPath: shellPath).lastPathComponent.lowercased()
-        if name.contains("pwsh") || name.contains("powershell") {
-            return ["-NoProfile", "-File", scriptURL.path]
-        }
-        return [scriptURL.path]
-    }
-
     private static func workingDirectory(selection: [FileItem], currentDirectory: URL) -> URL {
         let directory = selection.first?.url.deletingLastPathComponent() ?? currentDirectory
         var isDirectory: ObjCBool = false
@@ -634,100 +692,5 @@ enum UserCommandRunner {
         return URL(fileURLWithPath: NSHomeDirectory())
     }
 
-    private static func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
-    }
-
-    private static func splitShellCommandLine(_ commandLine: String) -> [String] {
-        var result: [String] = []
-        var current = ""
-        var quote: Character?
-        var isEscaped = false
-
-        for character in commandLine {
-            if isEscaped {
-                current.append(character)
-                isEscaped = false
-                continue
-            }
-            if character == "\\" {
-                isEscaped = true
-                continue
-            }
-            if let activeQuote = quote {
-                if character == activeQuote {
-                    quote = nil
-                } else {
-                    current.append(character)
-                }
-                continue
-            }
-            if character == "\"" || character == "'" {
-                quote = character
-                continue
-            }
-            if character.isWhitespace {
-                if !current.isEmpty {
-                    result.append(current)
-                    current = ""
-                }
-            } else {
-                current.append(character)
-            }
-        }
-
-        if !current.isEmpty {
-            result.append(current)
-        }
-        return result
-    }
-
-    private static func expandEnvironmentVariables(_ source: String) -> String {
-        var result = ""
-        var index = source.startIndex
-        let environment = ProcessInfo.processInfo.environment
-
-        while index < source.endIndex {
-            guard source[index] == "$" else {
-                result.append(source[index])
-                index = source.index(after: index)
-                continue
-            }
-
-            let next = source.index(after: index)
-            if next < source.endIndex, source[next] == "{" {
-                var nameEnd = source.index(after: next)
-                while nameEnd < source.endIndex, source[nameEnd] != "}" {
-                    nameEnd = source.index(after: nameEnd)
-                }
-                if nameEnd < source.endIndex {
-                    let name = String(source[source.index(after: next)..<nameEnd])
-                    result += environment[name] ?? ""
-                    index = source.index(after: nameEnd)
-                    continue
-                }
-            }
-
-            var nameEnd = next
-            while nameEnd < source.endIndex {
-                let character = source[nameEnd]
-                if character.isLetter || character.isNumber || character == "_" {
-                    nameEnd = source.index(after: nameEnd)
-                } else {
-                    break
-                }
-            }
-            if nameEnd > next {
-                let name = String(source[next..<nameEnd])
-                result += environment[name] ?? ""
-                index = nameEnd
-            } else {
-                result.append(source[index])
-                index = next
-            }
-        }
-
-        return result
-    }
 }
 #endif

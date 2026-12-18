@@ -64,30 +64,53 @@ struct AppLaunchArgumentsTests {
 
     @Test
     func forwardedRequestsAreValidated() throws {
-        let ownPID: pid_t = 4242
+        let token = String(repeating: "a", count: AppOpenDirectoryForwarding.tokenLength)
+        let wrongToken = String(repeating: "b", count: AppOpenDirectoryForwarding.tokenLength)
         let folder = FileManager.default.temporaryDirectory.standardizedFileURL
         let file = folder.appendingPathComponent("tfx-forward-\(UUID().uuidString).txt")
         try Data().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
 
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(
-            from: ["pid": Int(ownPID), "path": folder.path], ownPID: ownPID
-        ) == folder)
-        // Addressed to another tfx.
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(
-            from: ["pid": Int(ownPID) + 1, "path": folder.path], ownPID: ownPID
-        ) == nil)
-        // Not a folder, missing, relative, or malformed.
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(
-            from: ["pid": Int(ownPID), "path": file.path], ownPID: ownPID
-        ) == nil)
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(
-            from: ["pid": Int(ownPID), "path": "/no/such/tfx/folder"], ownPID: ownPID
-        ) == nil)
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(
-            from: ["pid": Int(ownPID), "path": "tmp"], ownPID: ownPID
-        ) == nil)
-        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: nil, ownPID: ownPID) == nil)
+        let request = try #require(AppOpenDirectoryForwarding.requestData(directory: folder, token: token))
+        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: request, token: token) == folder)
+        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: request, token: wrongToken) == nil)
+        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: Data(folder.path.utf8), token: token) == nil)
+
+        // Even an authenticated request must name a real absolute directory.
+        for path in [file.path, "/no/such/tfx/folder", "tmp", folder.path + "\0suffix"] {
+            let data = Data((token + path).utf8)
+            #expect(AppOpenDirectoryForwarding.requestedDirectory(from: data, token: token) == nil)
+        }
+        let invalidUTF8 = Data(token.utf8) + Data([0xff])
+        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: invalidUTF8, token: token) == nil)
+        let tooLong = request + Data(repeating: 65, count: AppOpenDirectoryForwarding.maxPathBytes)
+        #expect(AppOpenDirectoryForwarding.requestedDirectory(from: tooLong, token: token) == nil)
+    }
+
+    @Test
+    @MainActor
+    func privateForwardingTransportAuthenticatesRequestsAndPeer() throws {
+        let environment = AppOpenDirectoryForwarding.terminalEnvironment()
+        let socket = try #require(environment[AppOpenDirectoryForwarding.socketEnvironmentKey])
+        let token = try #require(environment[AppOpenDirectoryForwarding.tokenEnvironmentKey])
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let directory = FileManager.default.temporaryDirectory
+
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: URL(fileURLWithPath: socket).deletingLastPathComponent().path
+        )
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
+        #expect(!AppOpenDirectoryForwarding.sendRequest(
+            directory: directory, to: socket, token: token, hostPID: pid + 1
+        ))
+        #expect(!AppOpenDirectoryForwarding.sendRequest(
+            directory: directory, to: socket,
+            token: String(repeating: token.first == "a" ? "b" : "a", count: token.count),
+            hostPID: pid
+        ))
+        #expect(AppOpenDirectoryForwarding.sendRequest(
+            directory: directory, to: socket, token: token, hostPID: pid
+        ))
     }
 
     @Test

@@ -125,12 +125,7 @@ extension TerminalFileManagerView {
     }
 
     func executeUserCommand(_ command: UserCommand, selection: [FileItem], in model: FileBrowserModel) {
-        if command.terminal {
-            terminalModel.showOutput()
-            isTerminalPaneVisible = true
-        }
-
-        UserCommandRunner.execute(
+        let started = UserCommandRunner.execute(
             command,
             selection: selection,
             currentDirectory: model.currentDirectory,
@@ -139,6 +134,10 @@ extension TerminalFileManagerView {
                 model.show(error)
             }
         )
+        if started && command.terminal {
+            terminalModel.showOutput()
+            isTerminalPaneVisible = true
+        }
     }
 
     func onTerminalPaneVisibilityChange(isVisible: Bool) {

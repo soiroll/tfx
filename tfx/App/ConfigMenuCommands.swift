@@ -14,6 +14,15 @@ struct ConfigMenuCommands: Commands {
                 ConfigFileEditor.openConfigFile()
             }
             .keyboardShortcut(shortcutStore.info(.editConfig))
+
+            Button("Revoke All Git Repository Trust") {
+                GitRepositoryTrustStore.shared.revokeAll()
+                NotificationCenter.default.post(name: .gitRepositoryTrustDidChange, object: nil)
+            }
+
+            Button("Revoke All User Command Approvals") {
+                UserCommandApprovalStore.shared.revokeAll()
+            }
         }
     }
 }

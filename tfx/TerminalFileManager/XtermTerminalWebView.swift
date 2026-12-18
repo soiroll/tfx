@@ -36,10 +36,17 @@ struct XtermTerminalWebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences = preferences
         configuration.userContentController = userContentController
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.setURLSchemeHandler(
+            TerminalDocumentHandler(html: htmlDocument()),
+            forURLScheme: TerminalDocumentHandler.scheme
+        )
 
         let view = TerminalDropWebView(frame: .zero, configuration: configuration)
         view.setValue(false, forKey: "drawsBackground")
         view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
         view.onFileDrop = { [weak coordinator = context.coordinator] urls in
             coordinator?.handleDroppedFileURLs(urls)
         }
@@ -48,7 +55,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         }
         context.coordinator.webView = view
         context.coordinator.startObservingOutput()
-        view.loadHTMLString(htmlDocument(), baseURL: nil)
+        view.load(URLRequest(url: TerminalDocumentHandler.url))
         return view
     }
 
@@ -73,6 +80,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "terminalResize")
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "terminalReady")
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "terminalError")
+        coordinator.webView = nil
         nsView.stopLoading()
     }
 
@@ -83,7 +91,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         <html>
         <head>
         <meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
         <style>
         \(XtermAssets.xtermStyleSheet)
         html, body {
@@ -212,7 +220,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         """
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var model: BuiltInTerminalModel
         var isActive = false
         var isInputFocused: FocusState<Bool>.Binding
@@ -223,6 +231,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         private var outputCancellable: AnyCancellable?
         private var pendingOutput: [String] = []
         private var isReady = false
+        private var didAllowDocumentLoad = false
 
         init(
             model: BuiltInTerminalModel,
@@ -250,18 +259,27 @@ struct XtermTerminalWebView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            let frame = message.frameInfo
+            let origin = frame.securityOrigin
+            guard let webView, message.webView === webView, frame.isMainFrame,
+                  frame.request.url == TerminalDocumentHandler.url,
+                  origin.protocol == TerminalDocumentHandler.scheme,
+                  origin.host == TerminalDocumentHandler.host, origin.port == 0,
+                  didAllowDocumentLoad else { return }
+
             switch message.name {
             case "terminalInput":
-                guard let input = message.body as? String else { return }
+                guard isReady, let input = message.body as? String else { return }
                 activate()
                 model.sendTerminalInput(input)
             case "terminalFocus":
                 activate()
                 isInputFocused.wrappedValue = true
-                webView?.window?.makeFirstResponder(webView)
+                webView.window?.makeFirstResponder(webView)
             case "terminalResize":
                 resize(from: message.body)
             case "terminalReady":
+                guard !isReady else { return }
                 isReady = true
                 resize(from: message.body)
                 model.open()
@@ -283,6 +301,32 @@ struct XtermTerminalWebView: NSViewRepresentable {
             default:
                 return
             }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard webView === self.webView,
+                  !didAllowDocumentLoad,
+                  navigationAction.navigationType == .other,
+                  navigationAction.targetFrame?.isMainFrame == true,
+                  navigationAction.request.url == TerminalDocumentHandler.url else {
+                decisionHandler(.cancel)
+                return
+            }
+            didAllowDocumentLoad = true
+            decisionHandler(.allow)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -378,6 +422,36 @@ struct XtermTerminalWebView: NSViewRepresentable {
             return String(json.dropFirst().dropLast())
         }
     }
+}
+
+/// A local-only origin for the bundled terminal page. All subsequent
+/// navigations are refused and the handler serves exactly this URL.
+final class TerminalDocumentHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "tfx-terminal"
+    static let host = "local"
+    static let url = URL(string: "\(scheme)://\(host)/index.html")!
+    private let html: Data
+
+    init(html: String) {
+        self.html = Data(html.utf8)
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard urlSchemeTask.request.url == Self.url else {
+            urlSchemeTask.didFailWithError(URLError(.unsupportedURL))
+            return
+        }
+        urlSchemeTask.didReceive(URLResponse(
+            url: Self.url,
+            mimeType: "text/html",
+            expectedContentLength: html.count,
+            textEncodingName: "utf-8"
+        ))
+        urlSchemeTask.didReceive(html)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
 private final class TerminalDropWebView: WKWebView {

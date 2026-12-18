@@ -89,7 +89,8 @@ struct UserCommandConfigurationTests {
         )
 
         #expect(invocation.workingDirectory.path == directory.path)
-        #expect(invocation.commandBody == "printf '\(directory.path)'; printf '\(directory.path)'; printf '\(directory.path)'")
+        #expect(invocation.commandBody == "printf \"${1}\"; printf \"${2}\"; printf \"${3}\"")
+        #expect(Array(invocation.arguments.suffix(3)) == Array(repeating: directory.path, count: 3))
     }
 
     @Test
@@ -155,7 +156,8 @@ struct UserCommandConfigurationTests {
         )
 
         #expect(invocation.workingDirectory.path == parent.path)
-        #expect(invocation.commandBody.contains("cd '\(parent.path)'"))
+        #expect(invocation.commandBody.contains("cd \"${1}\""))
+        #expect(invocation.arguments.last == parent.path)
         #expect(invocation.commandBody.contains("swift run"))
     }
 
@@ -193,7 +195,73 @@ struct UserCommandConfigurationTests {
             scriptsDirectory: scriptsDirectory
         )
 
-        #expect(invocation.commandBody.contains("cd 'App.xcodeproj'"))
+        #expect(invocation.commandBody.contains("cd \"${2}\""))
+        #expect(invocation.arguments.last == "App.xcodeproj")
+    }
+
+    @Test
+    func templateKeepsPathDataAndEnvironmentExpansionSeparate() throws {
+        let paths = ["/tmp/one'{cwd}", "/tmp/two$(touch marker)\nthird"]
+        let compiled = try UserCommandTemplate.compile(
+            #"printf '%s\n' {paths}; project={name}; printf '%s' "$HOME" "${HOME}" "$project""#,
+            values: ["{paths}": paths, "{name}": ["{path}'"]]
+        )
+        #expect(compiled.arguments == paths + ["{path}'"])
+        #expect(compiled.body == #"printf '%s\n' "${1}" "${2}"; project="${3}"; printf '%s' "$HOME" "${HOME}" "$project""#)
+    }
+
+    @Test
+    func shellReceivesUntrustedPathsAsLiteralArguments() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tfx-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let paths = ["'$(touch injected) {cwd}", "two spaces\nnew line"]
+        let compiled = try UserCommandTemplate.compile(#"printf '%s\0' {paths}"#,
+                                                       values: ["{paths}": paths])
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", compiled.body, "tfx-user-command"] + compiled.arguments
+        process.currentDirectoryURL = directory
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(output == Data((paths.joined(separator: "\0") + "\0").utf8))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("injected").path))
+    }
+
+    @Test(arguments: ["echo '{path}'", "echo \"{path}\"", "echo \\{path}", "echo pre{path}",
+                      "echo $(echo {path})", "echo $(( {path} ))", "cat <<EOF\n{path}\nEOF",
+                      "cat <<EOF\nhello\nEOF\necho {path}", "echo `echo {path}`"])
+    func unsafeTemplateContextsFailClosed(source: String) {
+        #expect(throws: UserCommandExecutionError.self) {
+            try UserCommandTemplate.compile(source, values: ["{path}": ["a'b"]])
+        }
+    }
+
+    @Test
+    @MainActor
+    func commandChangesAndRevocationRequireApproval() throws {
+        let suiteName = "tfx-command-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let approvals = UserCommandApprovalStore(defaults: defaults)
+        var command = UserCommand(name: "Example", run: "echo hello", shell: "/bin/sh")
+        #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
+        approvals.approve(command, shellPath: "/bin/sh")
+        #expect(UserCommandApprovalStore(defaults: defaults).isApproved(command, shellPath: "/bin/sh"))
+        #expect(!approvals.isApproved(command, shellPath: "/bin/zsh"))
+        command.run = "echo changed"
+        #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
+        approvals.retainApprovals(for: [command])
+        command.run = "echo hello"
+        #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
+        approvals.approve(command, shellPath: "/bin/sh")
+        approvals.revokeAll()
+        #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
     }
 
     @Test
@@ -217,12 +285,18 @@ struct UserCommandConfigurationTests {
             try? FileManager.default.removeItem(at: directory)
         }
 
+        let suiteName = "tfx-command-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let approvals = UserCommandApprovalStore(defaults: defaults)
+        approvals.approve(command, shellPath: try UserCommandRunner.shellPath(for: command))
         let terminalModel = BuiltInTerminalModel(currentDirectory: directory, shellPath: "/bin/sh")
         UserCommandRunner.execute(
             command,
             selection: [],
             currentDirectory: directory,
             terminalModel: terminalModel,
+            approvalStore: approvals,
             onError: { error in
                 Issue.record("Unexpected command error: \(error)")
             }

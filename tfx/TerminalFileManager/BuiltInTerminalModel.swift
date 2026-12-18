@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Combine
 import Darwin
 import Foundation
@@ -16,6 +17,13 @@ final class BuiltInTerminalModel: ObservableObject {
     enum Tab {
         case shell
         case output
+    }
+
+    enum PathDropStatus: Equatable {
+        case copied
+        case commandCopied
+        case invalid
+        case copyFailed
     }
 
     struct OutputEvent: Equatable {
@@ -41,6 +49,7 @@ final class BuiltInTerminalModel: ObservableObject {
     @Published var commandText = ""
     @Published var isRunning = false
     @Published var terminalExitRequestID = UUID()
+    @Published private(set) var pathDropStatus: PathDropStatus?
 
     private var shellPath: String
     private var session: PTYTerminalSession?
@@ -99,7 +108,16 @@ final class BuiltInTerminalModel: ObservableObject {
     }
 
     func appendUserCommandOutput(_ output: String) {
-        commandOutputTranscript += output
+        let limit = 1_048_576
+        if output.utf8.count >= limit {
+            commandOutputTranscript = String(decoding: output.utf8.suffix(limit / 2), as: UTF8.self)
+        } else {
+            commandOutputTranscript += output
+            if commandOutputTranscript.utf8.count > limit {
+                commandOutputTranscript = "[Earlier output discarded]\n" +
+                    String(decoding: commandOutputTranscript.utf8.suffix(limit / 2), as: UTF8.self)
+            }
+        }
         activeTab = .output
     }
 
@@ -149,6 +167,9 @@ final class BuiltInTerminalModel: ObservableObject {
 
     func sendTerminalInput(_ input: String) {
         guard !input.isEmpty else { return }
+        if pathDropStatus != nil {
+            pathDropStatus = nil
+        }
         startSessionIfNeeded()
         session?.write(input)
         recordTerminalInput(input)
@@ -207,21 +228,40 @@ final class BuiltInTerminalModel: ObservableObject {
         }
     }
 
-    func insertPaths(_ urls: [URL]) {
-        let arguments = urls
-            .map { Self.shellQuotedPath($0.path) }
-            .joined(separator: " ")
-        guard !arguments.isEmpty else { return }
+    /// A running foreground process and the shell's editing mode
+    /// cannot be reliably identified from PTY output. Copy the entire
+    /// batch for an explicit paste, with no writes to the PTY.
+    func insertPaths(_ urls: [URL], pasteboard: NSPasteboard = .general) {
+        copyDropPaths(urls, status: .copied, pasteboard: pasteboard)
+    }
 
-        if session != nil {
-            sendTerminalInput(arguments + " ")
+    func copyDroppedCommand(_ urls: [URL], pasteboard: NSPasteboard = .general) {
+        copyDropPaths(urls, status: .commandCopied, pasteboard: pasteboard)
+    }
+
+    private func copyDropPaths(_ urls: [URL], status: PathDropStatus, pasteboard: NSPasteboard) {
+        guard let arguments = Self.quotedDropPaths(urls) else {
+            pathDropStatus = .invalid
             return
         }
+        pasteboard.clearContents()
+        pathDropStatus = pasteboard.setString(arguments, forType: .string) ? status : .copyFailed
+    }
 
-        if !commandText.isEmpty, commandText.last?.isWhitespace == false {
-            commandText += " "
+    nonisolated static func quotedDropPaths(_ urls: [URL]) -> String? {
+        guard !urls.isEmpty else { return nil }
+        var paths: [String] = []
+        for url in urls {
+            // Decode explicitly: Foundation's URL.path leaves encoded
+            // NUL bytes (and malformed UTF-8) escaped in the result.
+            guard url.isFileURL,
+                  let path = url.path(percentEncoded: true).removingPercentEncoding,
+                  path.hasPrefix("/"),
+                  !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            else { return nil }
+            paths.append(path)
         }
-        commandText += arguments
+        return paths.map(Self.shellQuotedPath).joined(separator: " ")
     }
 
     private func startSessionIfNeeded() {
@@ -263,7 +303,7 @@ final class BuiltInTerminalModel: ObservableObject {
                 }
             )
             session = terminalSession
-            terminalSession.start()
+            terminalSession.start(hostEnvironment: AppOpenDirectoryForwarding.terminalEnvironment())
         } catch {
             appendTerminalOutput("Failed to start terminal: \(error.localizedDescription)\n")
             isRunning = false
@@ -282,6 +322,7 @@ final class BuiltInTerminalModel: ObservableObject {
         interactiveCommandBuffer = ""
         isIgnoringEscapeSequence = false
         activeTab = .shell
+        pathDropStatus = nil
         outputDecoder.reset(with: Self.initialTranscript)
     }
 
@@ -511,8 +552,11 @@ private struct TerminalOutputDecoder {
                 handleCSI(final: scalar)
                 csiBuffer = ""
                 state = .normal
-            } else {
+            } else if csiBuffer.utf8.count < 256 {
                 csiBuffer.unicodeScalars.append(scalar)
+            } else {
+                csiBuffer = ""
+                state = .normal
             }
         case .osc:
             if scalar.value == 0x07 {
@@ -703,7 +747,7 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         self.onExit = onExit
     }
 
-    func start() {
+    func start(hostEnvironment: [String: String]) {
         let directoryPath = currentDirectory.path
         let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
         // Everything the child needs is built as C memory before
@@ -717,7 +761,7 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
             Self.shellEnvironment(
                 base: ProcessInfo.processInfo.environment,
                 directoryPath: directoryPath,
-                hostPID: ProcessInfo.processInfo.processIdentifier
+                hostEnvironment: hostEnvironment
             )
         )
         defer {
@@ -922,8 +966,8 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
     }
 
     /// Environment for the terminal shell: the app's environment
-    /// plus terminal settings and `TFX_PID`.
-    static func shellEnvironment(base: [String: String], directoryPath: String, hostPID: Int32) -> [String] {
+    /// plus terminal settings and the current host forwarding capability.
+    static func shellEnvironment(base: [String: String], directoryPath: String, hostEnvironment: [String: String]) -> [String] {
         var environment = base
         environment["TERM"] = "xterm-256color"
         // Advertise truecolor support so CLI tools (delta, bat,
@@ -933,7 +977,12 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         environment["PWD"] = directoryPath
         // Lets `tfx` started from this shell hand its folder back
         // to the tfx instance that owns the terminal.
-        environment[AppOpenDirectoryForwarding.hostPIDEnvironmentKey] = String(hostPID)
+        // Remove an inherited capability even when this host could
+        // not create its listener (for example a nested --new launch).
+        environment.removeValue(forKey: AppOpenDirectoryForwarding.hostPIDEnvironmentKey)
+        environment.removeValue(forKey: AppOpenDirectoryForwarding.socketEnvironmentKey)
+        environment.removeValue(forKey: AppOpenDirectoryForwarding.tokenEnvironmentKey)
+        environment.merge(hostEnvironment) { _, currentHost in currentHost }
         return environment.map { "\($0.key)=\($0.value)" }
     }
 

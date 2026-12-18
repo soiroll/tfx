@@ -42,6 +42,16 @@ struct FilePaneStatusLine: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
+            } else if model.gitRepositoryIdentity != nil && !model.isGitRepositoryTrusted {
+                Button {
+                    model.changeGitRepositoryTrust()
+                } label: {
+                    Label("Trust Git…", systemImage: "lock.shield")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help("Review this repository before enabling automatic Git status")
+                .layoutPriority(1)
             }
             if model.selectionCount > 0 {
                 Text("| \(model.selectionCount) selected")

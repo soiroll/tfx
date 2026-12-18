@@ -22,26 +22,11 @@ final class GitStatusCancellation: @unchecked Sendable {
     }
 }
 
-/// Background-friendly wrapper around `git rev-parse` + `git status` for
-/// surfacing per-row decorations.
-///
-/// All entry points are `nonisolated` and safe to call off the main
-/// thread. None of them throw — failures collapse to nil so callers can
-/// silently skip Git decoration for non-repository directories without
-/// branching on error types. Real errors are written to `stderr` of the
-/// underlying `git` invocation, which we deliberately discard.
+/// Background-friendly Git status reader. Repository discovery and the trust
+/// decision both happen before a Git subprocess is launched.
 enum GitStatusReader {
-    /// Resolve the work-tree root containing `directory`. Returns nil for
-    /// non-Git directories or when `git` is not installed. Cheap enough
-    /// to call on every directory entry — `rev-parse` is one syscall +
-    /// one stat per parent component.
     nonisolated static func workTreeRoot(near directory: URL) -> URL? {
-        guard let output = runGit(arguments: ["rev-parse", "--show-toplevel"], in: directory) else {
-            return nil
-        }
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return URL(fileURLWithPath: trimmed).standardizedFileURL
+        GitRepositoryIdentity.discover(near: directory)?.root
     }
 
     /// Read repository status for the work tree rooted at `root`.
@@ -62,18 +47,27 @@ enum GitStatusReader {
     nonisolated static func readStatus(
         root: URL,
         scope: URL? = nil,
-        cancellation: GitStatusCancellation? = nil
+        cancellation: GitStatusCancellation? = nil,
+        trustStore: GitRepositoryTrustStore = .shared
     ) -> GitRepositoryStatus? {
         if cancellation?.isCancelled == true { return nil }
-        var arguments = ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal", "--ignored=no"]
-        if let scope, scope.standardizedFileURL.path != root.standardizedFileURL.path {
-            arguments += ["--", scope.standardizedFileURL.path]
+        let directory = scope ?? root
+        guard let repository = GitRepositoryIdentity.discover(near: directory),
+              repository.root.path == root.standardizedFileURL.resolvingSymlinksInPath().path,
+              trustStore.isTrusted(repository) else { return nil }
+        var arguments = ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal", "--ignored=no", "--ignore-submodules=all"]
+        let canonicalScope = directory.standardizedFileURL.resolvingSymlinksInPath()
+        if canonicalScope.path != repository.root.path {
+            arguments += ["--", canonicalScope.path]
         }
-        guard let data = runGitData(arguments: arguments, in: root) else {
-            return nil
-        }
-        if cancellation?.isCancelled == true { return nil }
-        return parsePorcelainV2(data: data, root: root)
+        guard let data = runGitData(arguments: arguments, repository: repository,
+                                    cancellation: cancellation, trustStore: trustStore) else { return nil }
+        guard cancellation?.isCancelled != true,
+              let current = GitRepositoryIdentity.discover(near: directory),
+              trustStore.isTrusted(current), current == repository else { return nil }
+        return parsePorcelainV2(data: data, root: repository.root,
+                                lookupDirectory: directory.standardizedFileURL,
+                                canonicalLookupDirectory: canonicalScope)
     }
 
     // MARK: - Parsing
@@ -85,7 +79,9 @@ enum GitStatusReader {
     /// entries (prefix `2`) carry an extra NUL-terminated original path
     /// immediately after the main record; the parser reattaches it
     /// while walking the token stream.
-    nonisolated private static func parsePorcelainV2(data: Data, root: URL) -> GitRepositoryStatus {
+    nonisolated private static func parsePorcelainV2(
+        data: Data, root: URL, lookupDirectory: URL, canonicalLookupDirectory: URL
+    ) -> GitRepositoryStatus {
         // Split on NUL. `Data.split(separator:)` keeps empty trailing
         // chunks; that's fine — we'll skip them during iteration.
         var tokens: [Substring] = []
@@ -144,6 +140,8 @@ enum GitStatusReader {
         // detached-HEAD short SHA carries the display label.
         return GitRepositoryStatus(
             workTreeRoot: root,
+            lookupDirectory: GitRepositoryStatus.normalize(lookupDirectory.path),
+            canonicalLookupDirectory: GitRepositoryStatus.normalize(canonicalLookupDirectory.path),
             branch: branch,
             detachedHeadShortSHA: branch == nil ? detachedSHA : nil,
             fileStatus: fileStatus
@@ -263,31 +261,24 @@ enum GitStatusReader {
 
     // MARK: - Process invocation
 
-    /// Run `git <arguments>` from `directory` and return stdout as a
-    /// string, or nil if the process failed. Stderr is silently
-    /// dropped — most expected failures (non-repo, missing git) are
-    /// already represented by a non-zero exit, and surfacing the
-    /// underlying error text would just clutter the UI.
-    nonisolated private static func runGit(arguments: [String], in directory: URL) -> String? {
-        guard let data = runGitData(arguments: arguments, in: directory) else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    nonisolated private static func runGitData(arguments: [String], in directory: URL) -> Data? {
-        // We use the `xcrun --find git` toolchain location implicitly
-        // by hard-coding `/usr/bin/git`. Xcode's command-line tools
-        // ship a git binary; if it's missing on the user's machine,
-        // Git decoration silently degrades to "no badges".
+    nonisolated private static func runGitData(
+        arguments: [String], repository: GitRepositoryIdentity,
+        cancellation: GitStatusCancellation?, trustStore: GitRepositoryTrustStore
+    ) -> Data? {
+        guard let gitDirectory = repository.gitDirectory,
+              let commonDirectory = repository.commonDirectory else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         // Browsing should not launch a configured filesystem monitor or hooks.
         // Other repository settings (including filters) still require trust.
         process.arguments = [
+            "--git-dir=\(gitDirectory.path)",
+            "--work-tree=\(repository.root.path)",
             "-c", "core.fsmonitor=false",
             "-c", "core.hooksPath=/dev/null",
             "-c", "submodule.recurse=false"
         ] + arguments
-        process.currentDirectoryURL = directory
+        process.currentDirectoryURL = repository.root
 
         // Inherit a minimal, deterministic environment. Avoid pulling
         // in the user's full env (locale, GIT_*, etc.) so output stays
@@ -296,6 +287,10 @@ enum GitStatusReader {
         var env = ProcessInfo.processInfo.environment.filter { key, _ in
             key == "PATH" || key == "HOME" || key.hasPrefix("XPC_")
         }
+        env["GIT_COMMON_DIR"] = commonDirectory.path
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        env["GIT_LITERAL_PATHSPECS"] = "1"
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["LC_ALL"] = "C"
         env["GIT_OPTIONAL_LOCKS"] = "0"  // avoid touching .git/index.lock
@@ -307,7 +302,8 @@ enum GitStatusReader {
         process.standardInput = FileHandle.nullDevice
 
         do {
-            try process.run()
+            guard cancellation?.isCancelled != true,
+                  try trustStore.launch(process, for: repository) else { return nil }
         } catch {
             return nil
         }

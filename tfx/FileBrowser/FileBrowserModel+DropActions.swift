@@ -188,13 +188,11 @@ extension FileBrowserModel {
             return
         }
 
-        // Prefer the built-in terminal when available: TUI
-        // programs (`tbla`, `vim`, `htop`, …) need a real PTY,
-        // and we already own one. The handler is responsible
-        // for un-hiding the terminal pane and writing the
-        // command line + return into the live session.
-        if let handler = runInTerminalHandler {
-            handler(shellCommand(for: executableURL, arguments: arguments))
+        // Terminal-attached programs need a PTY. The per-window
+        // handler reveals the terminal and copies a quoted command
+        // for an explicit paste and execution.
+        if let handler = prepareTerminalCommandHandler {
+            handler([executableURL] + arguments)
             return
         }
 
@@ -272,18 +270,6 @@ extension FileBrowserModel {
         alert.addButton(withTitle: String(localized: "Cancel"))
 
         return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    /// Quote a path for safe interpolation into a single shell
-    /// command line. Wraps in single quotes and escapes any
-    /// embedded single quotes via the standard `'\''` sequence.
-    private func shellQuote(_ path: String) -> String {
-        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    private func shellCommand(for executableURL: URL, arguments: [URL]) -> String {
-        let parts = [executableURL.path] + arguments.map(\.path)
-        return parts.map(shellQuote).joined(separator: " ")
     }
 
     func drop(_ sourceURL: URL, to targetDirectory: URL, operation: FileClipboard.Operation, completion: (() -> Void)? = nil) {

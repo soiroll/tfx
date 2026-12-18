@@ -103,12 +103,15 @@ final class FileBrowserModel: ObservableObject {
     /// that hovering a folder row already provides.
     @Published private(set) var isPaneDropTarget: Bool = false
     @Published var previewURLs: [URL] = []
+    var zipPreviewProgress: Progress?
     /// Latest Git status snapshot for `currentDirectory`. Nil when the
     /// directory is outside any Git work tree, when `git` is missing,
     /// or while the first status fetch for a freshly opened repo is
     /// still in flight. The file pane reads this to decorate rows and
     /// render the branch indicator in the status line.
     @Published var gitRepositoryStatus: GitRepositoryStatus?
+    @Published var gitRepositoryIdentity: GitRepositoryIdentity?
+    @Published var isGitRepositoryTrusted = false
     @Published var inlineNameEdit: InlineNameEdit?
     /// Live progress reporters for long-running file operations
     /// (paste / drop). While non-empty the file pane shows an
@@ -160,6 +163,7 @@ final class FileBrowserModel: ObservableObject {
     var pendingFileSelectionURL: URL?
     private var pinnedFoldersObserver: AnyCancellable?
     private var fileOperationObserver: AnyCancellable?
+    private var gitTrustObserver: AnyCancellable?
     var currentDirectoryObserver: AnyCancellable?
     var directoryWatcher: DirectoryWatcher?
     var directoryLoadCancellation: DirectoryLoadCancellation?
@@ -205,11 +209,8 @@ final class FileBrowserModel: ObservableObject {
     /// are read from the drag pasteboard once per hovered row instead
     /// of on every `dropUpdated` mouse-move tick.
     var folderTreeDropContext: FolderTreeDropContext?
-    /// Caches per-directory Git root resolution so re-entering a
-    /// previously visited folder skips the `git rev-parse` cost. The
-    /// optional value distinguishes "outside any work tree" (`.some(nil)`)
-    /// from "not yet probed" (`absent`).
-    var gitRootCache: [URL: URL?] = [:]
+    /// Directory for which the current Git discovery is valid.
+    var gitDiscoveryDirectory: URL?
     var reloadGeneration = 0
     var filterGeneration = 0
     /// Last directory whose load completed. Drives differential reload detection.
@@ -220,16 +221,12 @@ final class FileBrowserModel: ObservableObject {
     /// the keyboard handler can drive horizontal scrolling without depending
     /// on SwiftUI's scroll view internals.
     var horizontalScrollHandler: ((CGFloat) -> Void)?
-    /// Closure registered by `TerminalFileManagerView` so the
-    /// model can send a shell command line into the built-in
-    /// terminal — used by execute-drop on a TUI binary like
-    /// `tbla`, which needs a real PTY to render its UI. The
-    /// closure is responsible for revealing the terminal pane
-    /// (if the user has it hidden) and writing the command +
-    /// `\r` to the session. When unset we fall back to spawning
-    /// the executable with `Process`, which is fine for GUI
-    /// helpers but useless for terminal-attached programs.
-    var runInTerminalHandler: ((String) -> Void)?
+    /// Registered by TerminalFileManagerView for executable drops
+    /// that should run in the terminal. Receives the executable and
+    /// its argument URLs, reveals the terminal and copies a quoted
+    /// command for the user to paste and run explicitly.
+    /// Without a handler, the executable is spawned with Process.
+    var prepareTerminalCommandHandler: (([URL]) -> Void)?
 
     /// Request a horizontal scroll on this pane's file list. No-op when the
     /// view hierarchy has not yet registered a handler.
@@ -301,6 +298,11 @@ final class FileBrowserModel: ObservableObject {
                     self.updateCurrentDirectoryItems(removing: Array(removedInThisDir))
                 }
                 self.reload()
+            }
+        gitTrustObserver = NotificationCenter.default
+            .publisher(for: .gitRepositoryTrustDidChange)
+            .sink { [weak self] _ in
+                self?.refreshGitTrustImmediately()
             }
         currentDirectoryObserver = $currentDirectory
             .removeDuplicates()

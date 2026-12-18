@@ -68,6 +68,8 @@ struct FileItemContextMenu: View {
             }
         }
 
+        GitRepositoryTrustMenuItem(model: model)
+
         Button("Move to Trash") {
             model.moveSelectedItemsToTrash()
         }
@@ -222,6 +224,8 @@ struct EmptyFileAreaContextMenu: View {
             Divider()
         }
 
+        GitRepositoryTrustMenuItem(model: model)
+
         Button("New Folder") {
             activate()
             model.createFolder()
@@ -291,6 +295,20 @@ struct EmptyFileAreaContextMenu: View {
             model.openTerminal()
         }
         .keyboardShortcut(shortcutStore.info(.openTerminal))
+    }
+}
+
+private struct GitRepositoryTrustMenuItem: View {
+    @ObservedObject var model: FileBrowserModel
+
+    @ViewBuilder
+    var body: some View {
+        if model.gitRepositoryIdentity != nil {
+            Button(model.isGitRepositoryTrusted ? "Revoke Git Repository Trust" : "Trust Git Repository…") {
+                model.changeGitRepositoryTrust()
+            }
+            Divider()
+        }
     }
 }
 

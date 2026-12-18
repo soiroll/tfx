@@ -1,27 +1,91 @@
 #if os(macOS)
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
+import WebKit
 @testable import tfx
 
 @Suite("BuiltInTerminalModel")
 @MainActor
 struct BuiltInTerminalModelTests {
     @Test
+    func terminalDocumentAllowsInitialBridgeHandshake() async throws {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"), shellPath: "/bin/sh")
+        let focus = FocusState<Bool>()
+        let coordinator = XtermTerminalWebView.Coordinator(
+            model: model,
+            isInputFocused: focus.projectedValue,
+            isPathDropTarget: .constant(false),
+            activate: {}
+        )
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(
+            TerminalDocumentHandler(html: """
+            <!doctype html><script>
+            window.webkit.messageHandlers.terminalReady.postMessage({cols: 80, rows: 24});
+            </script>
+            """),
+            forURLScheme: TerminalDocumentHandler.scheme
+        )
+        configuration.userContentController.add(coordinator, name: "terminalReady")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        coordinator.webView = webView
+        webView.navigationDelegate = coordinator
+        defer {
+            model.close()
+            configuration.userContentController.removeScriptMessageHandler(forName: "terminalReady")
+            webView.stopLoading()
+        }
+
+        webView.load(URLRequest(url: TerminalDocumentHandler.url))
+        for _ in 0..<80 where !model.isRunning {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(model.isRunning)
+
+        // A later navigation away from the local page is rejected.
+        webView.load(URLRequest(url: URL(string: "about:blank")!))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(webView.url == TerminalDocumentHandler.url)
+    }
+
+    @Test
     func shellQuotedPathEscapesSingleQuotes() {
         #expect(BuiltInTerminalModel.shellQuotedPath("/tmp/has space/it's.txt") == "'/tmp/has space/it'\\''s.txt'")
     }
 
     @Test
-    func insertPathsAppendsQuotedArguments() {
+    func insertPathsCopiesQuotedArgumentsWithoutEditingCommand() {
         let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
         model.commandText = "cat"
 
         model.insertPaths([
             URL(fileURLWithPath: "/tmp/a file.txt"),
             URL(fileURLWithPath: "/tmp/it's.txt")
-        ])
+        ], pasteboard: pasteboard)
 
-        #expect(model.commandText == "cat '/tmp/a file.txt' '/tmp/it'\\''s.txt'")
+        #expect(model.commandText == "cat")
+        #expect(model.pathDropStatus == .copied)
+        #expect(pasteboard.string(forType: .string) == "'/tmp/a file.txt' '/tmp/it'\\''s.txt'")
+    }
+
+    @Test(arguments: ["\0", "\n", "\r", "\t", "\u{1B}", "\u{7F}", "\u{85}"])
+    func rejectsBatchContainingControlCharacter(control: String) {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("existing clipboard", forType: .string)
+        model.insertPaths([
+            URL(fileURLWithPath: "/tmp/safe"),
+            URL(fileURLWithPath: "/tmp/unsafe\(control)name")
+        ], pasteboard: pasteboard)
+
+        #expect(model.pathDropStatus == .invalid)
+        #expect(pasteboard.string(forType: .string) == "existing clipboard")
     }
 
     @Test(arguments: [5_100, 10_500])
@@ -61,13 +125,13 @@ struct BuiltInTerminalModelTests {
     }
 
     @Test
-    func shellExportsHostPIDForForwarding() async throws {
+    func shellExportsHostCapabilityForForwarding() async throws {
         let model = BuiltInTerminalModel(
             currentDirectory: URL(fileURLWithPath: "/tmp"),
             shellPath: "/bin/sh"
         )
-        let expected = "tfx_host_pid=\(ProcessInfo.processInfo.processIdentifier) term=xterm-256color color=truecolor"
-        model.commandText = "printf 'tfx_host_pid=%s term=%s color=%s' \"$TFX_PID\" \"$TERM\" \"$COLORTERM\""
+        let expected = "tfx_host_pid=\(ProcessInfo.processInfo.processIdentifier) term=xterm-256color color=truecolor token_length=64 socket=present"
+        model.commandText = "printf 'tfx_host_pid=%s term=%s color=%s token_length=%s socket=%s' \"$TFX_PID\" \"$TERM\" \"$COLORTERM\" \"${#TFX_HOST_TOKEN}\" \"$(test -S \"$TFX_HOST_SOCKET\" && printf present)\""
 
         model.submitCommand()
 
@@ -100,22 +164,39 @@ struct BuiltInTerminalModelTests {
         model.submitCommand()
     }
 
-    @Test
-    func insertPathsWritesSeparatedArgumentsToRunningPTY() async throws {
+    @Test(arguments: [false, true])
+    func droppedPathsAndCommandsDoNotWriteToRunningPTY(isCommand: Bool) async throws {
         let model = BuiltInTerminalModel(
             currentDirectory: URL(fileURLWithPath: "/tmp"),
             shellPath: "/bin/sh"
         )
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
         model.open()
-        model.sendText("printf %s ")
-        model.insertPaths([URL(fileURLWithPath: "/tmp/a file.txt")])
-        model.sendReturn()
+        model.sendText("printf 'waiting_for_input\\n'; IFS= read -r value; printf 'received:%s\\n' \"$value\"\n")
 
-        for _ in 0..<50 where !model.transcript.contains("/tmp/a file.txt") {
+        for _ in 0..<50 where !model.transcript.contains("waiting_for_input\n") {
             try await Task.sleep(for: .milliseconds(50))
         }
 
-        #expect(model.transcript.contains("/tmp/a file.txt"))
+        let argument = URL(fileURLWithPath: "/tmp/a file.txt")
+        if isCommand {
+            model.copyDroppedCommand([URL(fileURLWithPath: "/tmp/program"), argument], pasteboard: pasteboard)
+            #expect(model.pathDropStatus == .commandCopied)
+        } else {
+            model.insertPaths([argument], pasteboard: pasteboard)
+            #expect(model.pathDropStatus == .copied)
+        }
+        model.sendText("explicit-input\n")
+
+        for _ in 0..<50 where !model.transcript.contains("received:explicit-input") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let expected = isCommand ? "'/tmp/program' '/tmp/a file.txt'" : "'/tmp/a file.txt'"
+        #expect(pasteboard.string(forType: .string) == expected)
+        #expect(!model.transcript.contains("/tmp/a file.txt"))
+        #expect(model.transcript.contains("received:explicit-input"))
         model.commandText = "exit"
         model.submitCommand()
     }
