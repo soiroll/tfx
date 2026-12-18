@@ -5,6 +5,7 @@ extension FileBrowserModel {
     var selectedVisibleItems: [FileItem] {
         FileBrowserDirectoryState.selectedVisibleItems(
             selectedItemIDs: selectedItemIDs,
+            visibleItems: items,
             allItemLookup: allItemLookup,
             visibleItemIndexLookup: visibleItemIndexLookup
         )

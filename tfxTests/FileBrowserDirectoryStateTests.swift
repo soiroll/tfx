@@ -48,19 +48,49 @@ struct FileBrowserDirectoryStateTests {
 
     @Test
     func selectedVisibleItemsRespectVisibilityAndOrder() {
-        let items = ["a", "b", "c"].map { makeItem("\($0).txt") }
+        let items = ["b", "a", "c"].map { makeItem("\($0).txt") }
         let allLookup = FileBrowserDirectoryState.itemLookup(for: items)
-        // Visible only includes the first two (a, b).
-        let visibleLookup = FileBrowserDirectoryState.visibleItemIndexLookup(for: Array(items.prefix(2)))
+        let visibleItems = Array(items.prefix(2))
+        let visibleLookup = FileBrowserDirectoryState.visibleItemIndexLookup(for: visibleItems)
 
         let result = FileBrowserDirectoryState.selectedVisibleItems(
             selectedItemIDs: [items[0].id, items[1].id, items[2].id],
+            visibleItems: visibleItems,
             allItemLookup: allLookup,
             visibleItemIndexLookup: visibleLookup
         )
 
         let names = result.map(\.name)
-        #expect(names == ["a.txt", "b.txt"])
+        #expect(names == ["b.txt", "a.txt"])
+    }
+
+    @Test
+    func sparseVisibleSelectionPreservesDisplayOrder() {
+        let items = ["e", "d", "c", "b", "a"].map { makeItem("\($0).txt") }
+        let result = FileBrowserDirectoryState.selectedVisibleItems(
+            selectedItemIDs: [items[4].id, items[1].id],
+            visibleItems: items,
+            allItemLookup: FileBrowserDirectoryState.itemLookup(for: items),
+            visibleItemIndexLookup: FileBrowserDirectoryState.visibleItemIndexLookup(for: items)
+        )
+
+        #expect(result.map(\.name) == ["d.txt", "a.txt"])
+    }
+
+    @Test
+    func denseVisibleSelectionKeepsLastIndexAndOmitsMissingItems() {
+        let a = makeItem("a.txt")
+        let b = makeItem("b.txt")
+        let missing = makeItem("missing.txt")
+        let visibleItems = [a, b, missing, a]
+        let result = FileBrowserDirectoryState.selectedVisibleItems(
+            selectedItemIDs: [a.id, b.id, missing.id],
+            visibleItems: visibleItems,
+            allItemLookup: FileBrowserDirectoryState.itemLookup(for: [a, b]),
+            visibleItemIndexLookup: FileBrowserDirectoryState.visibleItemIndexLookup(for: visibleItems)
+        )
+
+        #expect(result.map(\.name) == ["b.txt", "a.txt"])
     }
 
     @Test

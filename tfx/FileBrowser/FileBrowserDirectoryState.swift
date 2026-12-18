@@ -46,10 +46,29 @@ enum FileBrowserDirectoryState {
 
     static func selectedVisibleItems(
         selectedItemIDs: Set<FileItem.ID>,
+        visibleItems: [FileItem],
         allItemLookup: [FileItem.ID: FileItem],
         visibleItemIndexLookup: [FileItem.ID: Int]
     ) -> [FileItem] {
-        selectedItemIDs
+        // A large selection (including Select All) is faster to collect
+        // in display order than to sort every selected row by its index.
+        // Keep the index-based path for sparse selections so a single
+        // selected file in a large directory doesn't require a full scan.
+        if selectedItemIDs.count > visibleItems.count / 2 {
+            var result: [FileItem] = []
+            result.reserveCapacity(min(selectedItemIDs.count, visibleItems.count))
+            for (index, item) in visibleItems.enumerated() {
+                guard
+                    selectedItemIDs.contains(item.id),
+                    visibleItemIndexLookup[item.id] == index,
+                    let latestItem = allItemLookup[item.id]
+                else { continue }
+                result.append(latestItem)
+            }
+            return result
+        }
+
+        return selectedItemIDs
             .compactMap { id -> (index: Int, item: FileItem)? in
                 guard
                     let index = visibleItemIndexLookup[id],
