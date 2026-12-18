@@ -6,6 +6,20 @@ This file lists third-party software included in or distributed with tfx.
 
 Source: https://github.com/xtermjs/xterm.js
 
+The bundled JavaScript, stylesheet and fit addon were introduced in commit
+`f67ecfa`. The stylesheet includes local cursor styling. The exact upstream
+release was not recorded, so these hashes describe the checked-in assets only.
+
+| Decoded asset | SHA-256 |
+| --- | --- |
+| xterm JavaScript | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
+| xterm CSS | `854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6` |
+| Fit addon | `ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527` |
+
+For future updates, record reviewed upstream package versions and checksums
+before replacing the embedded assets. Verify the decoded bytes locally with
+`python3 tools/verify_xterm_assets.py`.
+
 License: MIT
 
 ```text
