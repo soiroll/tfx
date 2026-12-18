@@ -6,9 +6,14 @@ This file lists third-party software included in or distributed with tfx.
 
 Source: https://github.com/xtermjs/xterm.js
 
-The bundled JavaScript, stylesheet and fit addon were introduced in commit
-`f67ecfa`. The stylesheet includes local cursor styling. The exact upstream
-release was not recorded, so these hashes describe the checked-in assets only.
+The bundled assets were introduced in commit `f67ecfa`. On 2026-12-19,
+the decoded bytes were verified against the unmodified public npm packages
+`@xterm/xterm@6.0.0` and `@xterm/addon-fit@0.11.0`.
+
+| Package | Tarball SHA-256 |
+| --- | --- |
+| [@xterm/xterm 6.0.0](https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz) | `908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6` |
+| [@xterm/addon-fit 0.11.0](https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz) | `26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0` |
 
 | Decoded asset | SHA-256 |
 | --- | --- |
@@ -18,11 +23,17 @@ release was not recorded, so these hashes describe the checked-in assets only.
 
 For future updates, record reviewed upstream package versions and checksums
 before replacing the embedded assets. Verify the decoded bytes locally with
-`python3 tools/verify_xterm_assets.py`.
+`python3 tools/verify_xterm_assets.py`. To reproduce the current Base64
+strings, encode `package/lib/xterm.js`, `package/css/xterm.css` and
+`package/lib/addon-fit.js` from the verified archives, wrapping at 120
+characters. The packages are not installed or executed during verification.
+The verification tool optionally accepts both archive paths to compare the
+embedded bytes against their originals.
 
 License: MIT
 
 ```text
+Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js) [Fit addon]
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
 Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
