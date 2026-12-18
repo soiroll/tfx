@@ -14,7 +14,10 @@ struct PreviewPane: View {
     @State private var visibleMultiPreviewURLs: Set<URL> = []
     @State private var activeMultiPreviewURLs: Set<URL> = []
     @State private var isPrimaryPreviewReady = false
-    @State private var allowsExternalImages = false
+    @State private var approvedExternalImageSelection: [URL]?
+    private var allowsExternalImages: Bool {
+        approvedExternalImageSelection == urls.map(\.standardizedFileURL)
+    }
     /// Standardized URLs of the markdown files that actually reference a
     /// remote (`http`/`https`) image. Populated asynchronously by
     /// `detectExternalImages`; the "load external images" button only
@@ -181,7 +184,7 @@ struct PreviewPane: View {
         Task { @MainActor in
             await Task.yield()
             isPrimaryPreviewReady = false
-            allowsExternalImages = false
+            approvedExternalImageSelection = nil
             selectedPreviewURLs = selectedPreviewURLs.intersection(availableURLs)
             visibleMultiPreviewURLs = visibleMultiPreviewURLs.intersection(availableURLs)
             updateActiveMultiPreviews()
@@ -192,7 +195,7 @@ struct PreviewPane: View {
         Task { @MainActor in
             await Task.yield()
             isPrimaryPreviewReady = false
-            allowsExternalImages = false
+            approvedExternalImageSelection = nil
         }
     }
 
@@ -291,7 +294,7 @@ struct PreviewPane: View {
 
     private var externalImageButton: some View {
         Button {
-            allowsExternalImages = true
+            approvedExternalImageSelection = urls.map(\.standardizedFileURL)
         } label: {
             Image(systemName: "photo")
                 .font(design.fonts.swiftUIFont(for: .header, weight: .semibold))

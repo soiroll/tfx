@@ -38,6 +38,7 @@ enum MarkdownHTMLRenderer {
         var listKind: ListKind?
         var codeBlock: [String] = []
         var isInCodeBlock = false
+        var remainingTableCells = 100_000
 
         func flushParagraph() {
             guard !cancellation.isCancelled else { return }
@@ -114,7 +115,7 @@ enum MarkdownHTMLRenderer {
                 flushParagraph()
                 flushList()
                 html.append("<hr>")
-            } else if let table = tableHTML(startingAt: index, in: lines, baseDirectory: baseDirectory, budget: budget) {
+            } else if let table = tableHTML(startingAt: index, in: lines, baseDirectory: baseDirectory, budget: budget, remainingCells: &remainingTableCells) {
                 flushParagraph()
                 flushList()
                 html.append(table.html)
@@ -179,7 +180,7 @@ enum MarkdownHTMLRenderer {
         return String(suffix.dropFirst(2))
     }
 
-    private static func tableHTML(startingAt index: Int, in lines: [String], baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget) -> (html: String, nextIndex: Int)? {
+    private static func tableHTML(startingAt index: Int, in lines: [String], baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget, remainingCells: inout Int) -> (html: String, nextIndex: Int)? {
         guard index + 1 < lines.count else { return nil }
 
         let headerLine = lines[index].trimmingCharacters(in: .whitespaces)
@@ -187,7 +188,7 @@ enum MarkdownHTMLRenderer {
         guard headerLine.contains("|"), delimiterLine.contains("|") else { return nil }
 
         let headers = tableCells(in: headerLine)
-        guard !headers.isEmpty, headers.count <= 256 else { return nil }
+        guard !headers.isEmpty, headers.count <= 256, remainingCells >= headers.count else { return nil }
         guard let alignments = tableDelimiterAlignments(for: tableCells(in: delimiterLine)),
               alignments.count == headers.count else {
             return nil
@@ -195,13 +196,14 @@ enum MarkdownHTMLRenderer {
 
         var rows: [[String]] = []
         var nextIndex = index + 2
-        while nextIndex < lines.count, rows.count < 100_000 / headers.count {
+        while nextIndex < lines.count, rows.count < remainingCells / headers.count - 1 {
             let line = lines[nextIndex].trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, line.contains("|") else { break }
             rows.append(normalizedTableCells(tableCells(in: line), count: headers.count))
             nextIndex += 1
         }
 
+        remainingCells -= (rows.count + 1) * headers.count
         let headerHTML = zip(headers, alignments)
             .map { header, alignment in
                 "<th\(tableStyleAttribute(for: alignment))>\(MarkdownInlineHTML.inlineHTML(header, baseDirectory: baseDirectory, budget: budget))</th>"
@@ -278,7 +280,7 @@ enum MarkdownHTMLRenderer {
             if alignsLeft {
                 marker.removeFirst()
             }
-            if alignsRight {
+            if alignsRight, !marker.isEmpty {
                 marker.removeLast()
             }
 

@@ -6,6 +6,12 @@ import Testing
 @Suite("MarkdownHTMLRenderer")
 struct MarkdownHTMLRendererTests {
     @Test
+    func malformedTableDelimiterDoesNotTrap() {
+        let html = MarkdownHTMLRenderer.htmlDocument(for: "| X | Y |\n| : | --- |", cancellation: PreviewLoadCancellation())
+        #expect(html?.contains("<table>") == false)
+    }
+
+    @Test
     func externalLocalImagesRequireConsent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("docs")
