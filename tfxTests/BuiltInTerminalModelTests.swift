@@ -33,7 +33,8 @@ struct BuiltInTerminalModelTests {
         let rows = model.transcript.components(separatedBy: "\n")
         #expect(rows.count == 5_000)
         #expect(rows.first == "retained")
-        #expect(rows.last == "")
+        // reportStartupError writes its prefix on the last row before CSI moves home.
+        #expect(rows.last == "Terminal startup error: ")
         #expect(model.displayTranscript.hasPrefix("retained\n▌"))
 
         model.reportStartupError("\u{001B}[2Jreset")

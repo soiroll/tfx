@@ -488,12 +488,15 @@ private struct TerminalOutputDecoder {
     }
 
     func renderedTextWithCursor() -> String {
-        var displayLines = lines
-        let row = max(firstVisibleRow, min(cursorRow, displayLines.count - 1))
-        let column = max(0, min(cursorColumn, displayLines[row].count))
-        displayLines[row].insert("▌", at: column)
-        return displayLines[firstVisibleRow...].lazy
-            .map { String(String.UnicodeScalarView($0)) }
+        let row = max(firstVisibleRow, min(cursorRow, lines.count - 1))
+        var cursorLine = lines[row]
+        let column = max(0, min(cursorColumn, cursorLine.count))
+        cursorLine.insert("▌", at: column)
+        let renderedCursorLine = String(String.UnicodeScalarView(cursorLine))
+        return (firstVisibleRow..<lines.count).lazy
+            .map { index in
+                index == row ? renderedCursorLine : String(String.UnicodeScalarView(lines[index]))
+            }
             .joined(separator: "\n")
     }
 
