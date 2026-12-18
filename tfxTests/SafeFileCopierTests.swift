@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 import Testing
 @testable import tfx
@@ -10,6 +11,30 @@ struct SafeFileCopierTests {
             .appendingPathComponent("tfx-copier-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
+    }
+
+    @Test func publicationPreservesContestedDestinationAndRejectsIncompleteTrees() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        try Data([1]).write(to: destination)
+        #expect(throws: Error.self) {
+            try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false, progress: Progress())
+        }
+        #expect(try Data(contentsOf: destination) == Data([1]))
+        let pipe = source.appendingPathComponent("pipe")
+        try #require(mkfifo(pipe.path, 0o600) == 0)
+        #expect(throws: Error.self) {
+            try SafeFileCopier.publishCopy(from: source, to: destination, replacing: true, progress: Progress())
+        }
+        #expect(try Data(contentsOf: destination) == Data([1]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["destination", "source"])
+        try FileManager.default.removeItem(at: pipe)
+        let nested = source.appendingPathComponent("nested")
+        try SafeFileCopier.publishCopy(from: source, to: nested, replacing: false, progress: Progress())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: nested.path).isEmpty)
     }
 
     @Test

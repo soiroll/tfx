@@ -62,6 +62,25 @@ enum SafeFileCopier {
         return total
     }
 
+    /// Publish only a complete copy. Never clean up a contested final path.
+    static func publishCopy(from source: URL, to destination: URL, replacing: Bool, progress: Progress) throws {
+        let manager = FileManager.default
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent(".tfx-copy-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        let payload = staging.appendingPathComponent("payload")
+        try copy(from: source, to: payload, progress: progress, excluding: staging)
+        if progress.isCancelled { throw SafeFileCopierError.cancelled }
+        if replacing {
+            _ = try manager.replaceItemAt(destination, withItemAt: payload)
+        } else if renamex_np(payload.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                          userInfo: [NSFilePathErrorKey: destination.path])
+        }
+    }
+
     /// Copy `source` to `destination` reporting byte progress on
     /// `progress` and honoring cancellation. The caller is
     /// responsible for ensuring `destination` does not already
@@ -70,7 +89,8 @@ enum SafeFileCopier {
     static func copy(
         from source: URL,
         to destination: URL,
-        progress: Progress
+        progress: Progress,
+        excluding staging: URL? = nil
     ) throws {
         let values = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         // Recreate symlinks as symlinks. `.isDirectoryKey`
@@ -84,7 +104,7 @@ enum SafeFileCopier {
             return
         }
         if values?.isDirectory == true {
-            try copyDirectory(from: source, to: destination, progress: progress)
+            try copyDirectory(from: source, to: destination, progress: progress, excluding: staging)
         } else {
             try copyFile(from: source, to: destination, progress: progress)
             transferBasicMetadata(from: source, to: destination)
@@ -123,7 +143,8 @@ enum SafeFileCopier {
     private static func copyDirectory(
         from source: URL,
         to destination: URL,
-        progress: Progress
+        progress: Progress,
+        excluding staging: URL? = nil
     ) throws {
         // Snapshot the source tree BEFORE creating the
         // destination. Copying a folder into itself (a
@@ -133,27 +154,31 @@ enum SafeFileCopier {
         // The destination-prefix check also drops entries another
         // writer sneaks under the destination mid-walk.
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-        let destinationPath = destination.standardizedFileURL.path
+        let destinationPath = (staging ?? destination).standardizedFileURL.path
         var entries: [(url: URL, isDirectory: Bool, isSymbolicLink: Bool)] = []
-        if let enumerator = FileManager.default.enumerator(
+        var failure: Error?
+        let keySet = Set(keys)
+        guard let enumerator = FileManager.default.enumerator(
             at: source,
             includingPropertiesForKeys: keys,
-            options: []
-        ) {
-            for case let item as URL in enumerator {
-                if progress.isCancelled { throw SafeFileCopierError.cancelled }
-                let standardized = item.standardizedFileURL.path
-                if standardized == destinationPath || standardized.hasPrefix(destinationPath + "/") {
-                    continue
-                }
-                let values = try item.resourceValues(forKeys: Set(keys))
-                entries.append((
-                    url: item,
-                    isDirectory: values.isDirectory == true && values.isSymbolicLink != true,
-                    isSymbolicLink: values.isSymbolicLink == true
-                ))
+            options: [],
+            errorHandler: { _, error in failure = error; return false }
+        ) else { throw CocoaError(.fileReadUnknown) }
+        for case let item as URL in enumerator {
+            if progress.isCancelled { throw SafeFileCopierError.cancelled }
+            let standardized = item.standardizedFileURL.path
+            if standardized == destinationPath || standardized.hasPrefix(destinationPath + "/") {
+                enumerator.skipDescendants()
+                continue
             }
+            let values = try item.resourceValues(forKeys: keySet)
+            entries.append((
+                url: item,
+                isDirectory: values.isDirectory == true && values.isSymbolicLink != true,
+                isSymbolicLink: values.isSymbolicLink == true
+            ))
         }
+        if let failure { throw failure }
 
         try FileManager.default.createDirectory(
             at: destination,
@@ -236,10 +261,9 @@ enum SafeFileCopier {
     ) throws {
         // FIFOs, sockets and device nodes cannot be chunk-copied:
         // reading a FIFO with no writer blocks forever, hanging
-        // the whole operation with no way to cancel. Skip them
-        // (Finder refuses them too).
-        let sourceValues = try? source.resourceValues(forKeys: [.isRegularFileKey])
-        guard sourceValues?.isRegularFile == true else { return }
+        // the whole operation with no way to cancel. Fail the whole copy so a move retains its source.
+        let sourceValues = try source.resourceValues(forKeys: [.isRegularFileKey])
+        guard sourceValues.isRegularFile == true else { throw CocoaError(.fileReadUnsupportedScheme) }
 
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
@@ -271,8 +295,7 @@ enum SafeFileCopier {
                 try? FileManager.default.removeItem(at: destination)
                 throw SafeFileCopierError.cancelled
             }
-            let data = input.readData(ofLength: chunkSize)
-            if data.isEmpty { break }
+            guard let data = try input.read(upToCount: chunkSize), !data.isEmpty else { break }
             try output.write(contentsOf: data)
             progress.completedUnitCount += Int64(data.count)
         }
