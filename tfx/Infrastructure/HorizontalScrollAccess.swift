@@ -24,11 +24,13 @@ struct HorizontalScrollAccess: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: HorizontalScrollAccessView, coordinator: ()) {
         nsView.clearHandler()
+        nsView.stopMonitoringScrollWheel()
     }
 }
 
 final class HorizontalScrollAccessView: NSView {
     weak var model: FileBrowserModel?
+    private var scrollWheelMonitor: Any?
 
     init(model: FileBrowserModel) {
         self.model = model
@@ -43,6 +45,44 @@ final class HorizontalScrollAccessView: NSView {
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         refreshHandler()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopMonitoringScrollWheel()
+        guard window != nil else { return }
+        // The file list has a nested vertical scroll view. Intercept Shift
+        // wheel events before that view can consume them.
+        scrollWheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.handleShiftScroll(event) else { return event }
+            return nil
+        }
+    }
+
+    func stopMonitoringScrollWheel() {
+        if let scrollWheelMonitor {
+            NSEvent.removeMonitor(scrollWheelMonitor)
+            self.scrollWheelMonitor = nil
+        }
+    }
+
+    private func handleShiftScroll(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.shift),
+              let window, event.window === window,
+              let scrollView = enclosingScrollView,
+              let documentView = scrollView.documentView else { return false }
+
+        let clipView = scrollView.contentView
+        let location = clipView.convert(event.locationInWindow, from: nil)
+        guard clipView.visibleRect.contains(location),
+              documentView.bounds.width > scrollView.documentVisibleRect.width else { return false }
+
+        // AppKit may already transpose a Shift-wheel event to the X axis.
+        let delta = event.scrollingDeltaX != 0 ? event.scrollingDeltaX : event.scrollingDeltaY
+        guard delta != 0 else { return false }
+        let scale = event.hasPreciseScrollingDeltas ? 1 : scrollView.horizontalLineScroll
+        Self.scroll(scrollView, by: -delta * scale)
+        return true
     }
 
     func refreshHandler() {
