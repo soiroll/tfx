@@ -124,7 +124,7 @@ Project documentation should be written in English by default. `README.md` is th
 
 - Swift Testing target (`tfxTests`) backed by a `PBXFileSystemSynchronizedRootGroup`. 50 tests cover the pure-logic types (`CSVParser`, `FileBrowserFilterSort`, `FileBrowserNavigationHistory`, `FileBrowserSelectionSupport`, `FileBrowserDirectoryState`) plus `FileBrowserModel` mutators (selection, navigation history, context-menu selection, parent-directory selection, pruning).
 - A `CSVParser` CRLF bug was caught and fixed by the new tests: Swift collapses `\r\n` into a single grapheme cluster during `Character` iteration, so the original `case "\n", "\r":` did not match Windows-style line endings.
-- GitHub Actions workflow `.github/workflows/build.yml` runs `xcodebuild build` plus `xcodebuild test` on `macos-latest` for every push to `main`, every pull request, and on manual dispatch. Failed runs upload `test-results.xcresult` and raw build / test logs as 7-day artifacts. `concurrency` cancels superseded runs on the same ref.
+- Build and test locally with Xcode. Automatic workflows and artifact uploads have been retired.
 - `docs/contributing.md` covers the test-running command, the `tfxTests/` layout convention, CI expectations, code-style rules, and a placeholder release-process section.
 
 ### 1.14 Performance Measurement Infrastructure

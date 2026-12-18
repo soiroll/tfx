@@ -59,15 +59,7 @@ English | [日本語](README.ja.md)
 
 ## Installation
 
-Install from the upstream Homebrew tap:
-
-```sh
-brew install --cask fukuyori/tap/tfx
-```
-
-This installs `tfx.app` in `/Applications` and makes the `tfx` command
-available on `PATH`. The Homebrew tap is published separately from this
-source repository.
+Build locally with `./scripts/build_release_app.sh`. Move the resulting `tfx.app` to a writable directory of your choice and launch it from Finder or your launcher. Configuration is stored beside the app.
 
 ## Build
 
@@ -109,7 +101,7 @@ open -a /Applications/tfx.app "$PWD"
 
 ### `tfx` command
 
-The Homebrew cask installs a `tfx` command that runs the app executable directly, so it accepts launch options and relative paths. Each run normally opens a new tfx process; running several instances is supported.
+The app executable accepts launch options and relative paths. You can add a local shell alias for its path. Each run normally opens a new tfx process; running several instances is supported.
 
 ```sh
 tfx .
@@ -123,7 +115,7 @@ tfx -v                 # --version
 tfx -h                 # --help
 ```
 
-Without the Homebrew command, use `/Applications/tfx.app/Contents/MacOS/tfx` in place of `tfx`.
+To launch directly, use `/Applications/tfx.app/Contents/MacOS/tfx` in place of `tfx`.
 
 Startup layout, pane visibility, and window geometry can be overridden for one launch:
 

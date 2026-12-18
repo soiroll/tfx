@@ -59,15 +59,7 @@ Version: **0.10.1**
 
 ## インストール
 
-公式配布元の Homebrew Tap からインストールします。
-
-```sh
-brew install --cask fukuyori/tap/tfx
-```
-
-`tfx.app` が `/Applications` にインストールされ、`tfx` コマンドも
-`PATH` から実行できるようになります。Homebrew Tap はこのソース
-リポジトリとは別のリポジトリで公開します。
+`./scripts/build_release_app.sh` でローカルビルドします。生成された `tfx.app` を任意の書き込み可能なフォルダに移動し、Finder やランチャーから起動できます。設定ファイルはアプリと同じフォルダに保存されます。
 
 ## ビルド
 
@@ -109,7 +101,7 @@ open -a /Applications/tfx.app "$PWD"
 
 ### `tfx` コマンド
 
-Homebrew の cask でインストールされる `tfx` コマンドはアプリの実行ファイルを直接起動するため、起動オプションや相対パスを指定できます。通常は実行するたびに新しい tfx が起動します。複数の tfx を同時に起動しても問題ありません。
+アプリの実行ファイルは起動オプションや相対パスを指定できます。必要に応じてローカルのシェルエイリアスを設定してください。通常は実行するたびに新しい tfx が起動します。複数の tfx を同時に起動しても問題ありません。
 
 ```sh
 tfx .
@@ -123,7 +115,7 @@ tfx -v                 # --version
 tfx -h                 # --help
 ```
 
-Homebrew の `tfx` コマンドがない場合は、`tfx` の代わりに `/Applications/tfx.app/Contents/MacOS/tfx` を使います。
+直接起動する場合は、`tfx` の代わりに `/Applications/tfx.app/Contents/MacOS/tfx` を使います。
 
 起動時のレイアウト、ペイン表示、ウィンドウのジオメトリは、1回の起動だけ上書きできます。
 

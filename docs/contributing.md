@@ -94,17 +94,9 @@ xcodebuild test \
 
 For in-app performance logging during interactive runs, enable **Developer → Show Performance Logs** in the menu bar (or set the `TFX_PERFORMANCE_LOGS=1` environment variable, which still wins regardless of the menu setting). Logs print to stdout in the form `[tfx perf] <label> <ms>ms <detail>`.
 
-## Continuous Integration
+## Local Verification
 
-GitHub Actions runs `.github/workflows/build.yml` on every push to `main` and every PR targeting `main`. The workflow runs `xcodebuild build` and `xcodebuild test` against `macos-latest`.
-
-Expectations:
-
-- CI must be green before a release tag is cut.
-- New SwiftUI or Swift compiler warnings should not be introduced.
-- On failure, the workflow uploads `test-results.xcresult` and the raw logs as artifacts; download them from the Actions run page to inspect locally.
-
-If the `macos-latest` runner does not yet carry a Xcode version that can build the deployment target, CI will fail at the `Build` step. In that case the options are: bump the workflow to a pinned macOS runner that does carry it, lower the deployment target, or run on a self-hosted macOS runner. The decision belongs to the release maintainer.
+Run the build and tests on your Mac using the commands above. Build and test logs remain on the local machine.
 
 ## Code Style
 
@@ -120,67 +112,10 @@ There is no enforced formatter yet, but please follow the conventions already in
 
 When changing user-facing behavior, update both `README.md` and `README.ja.md` together. When changing architecture or behavior described in `docs/detailed-design.md`, update that file in the same PR. See `docs/README.md` for the full set of documents and their maintenance rules.
 
-## Release Process
-
-Releases are built from a clean working tree after bumping `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, `README.md`, `README.ja.md`, and `CHANGELOG.md`.
-
-Build the release app. This step only compiles the app and writes
-release metadata to `artifacts/release-info.env`; it does not sign,
-package, or notarize anything.
+## Local App Build
 
 ```sh
 ./scripts/build_release_app.sh
 ```
 
-Create the Homebrew distribution archive. The command copies the app to a
-staging directory, signs it with Developer ID, submits it to Apple's notary
-service, staples the ticket, creates `artifacts/tfx-<version>.zip`, and writes
-a ready-to-publish cask to `artifacts/homebrew-tap/Casks/tfx.rb`.
-
-```sh
-./scripts/package_homebrew_release.sh
-```
-
-The default signing identity and notary keychain profile are:
-
-```text
-Developer ID Application: Noriaki Fukuyori (Q6GG27UYG5)
-notarytool
-```
-
-Override them with `TFX_APP_SIGN_IDENTITY` and `TFX_NOTARY_PROFILE`. Apple ID
-credentials can instead be supplied with `TFX_NOTARY_APPLE_ID`,
-`TFX_NOTARY_TEAM_ID`, and `TFX_NOTARY_PASSWORD`. Never commit those values.
-
-For a local packaging check that does not contact Apple's notary service:
-
-```sh
-TFX_SKIP_NOTARIZATION=1 ./scripts/package_homebrew_release.sh
-```
-
-An archive produced with `TFX_SKIP_NOTARIZATION=1` must not be published.
-
-Upload the notarized ZIP and checksum to the GitHub Release whose tag exactly
-matches the app version. Use `--clobber` when replacing a previously uploaded
-asset for the same release:
-
-```sh
-gh release upload 0.9.10 \
-    artifacts/tfx-0.9.10.zip \
-    artifacts/tfx-0.9.10.zip.sha256 \
-    --repo fukuyori/tfx \
-    --clobber
-```
-
-Copy the generated `Casks/tfx.rb` into `fukuyori/homebrew-tap`, test it, then
-commit and push it:
-
-```sh
-brew style --fix --cask tfx
-brew audit --strict --cask tfx
-brew install --cask fukuyori/tap/tfx
-tfx --version
-brew uninstall --cask tfx
-```
-
-Sparkle appcast signing and channel layout will be added here when §2.7 lands.
+The script builds and verifies a locally signed app bundle under `artifacts/local-derived/Build/Products/Release/tfx.app` by default. Move it to a writable folder for personal use. Automatic CI, artifact uploads, notarization and publication have been retired.
