@@ -51,6 +51,7 @@ English | [日本語](README.ja.md)
 - Subfolder search with progress and cancellation
 - File-type icons in the file list
 - Configurable file-list columns: visibility and order
+- Hold Shift while scrolling over a file list to scroll it horizontally
 - User-editable `config.toml` for design settings and shortcut overrides
 - Finder-compatible tags: tag column, standard color tags, and custom tag names from the file-row context menu
 - Resizable file-list columns by dragging column headers. Left-pane column widths are restored; right-pane column widths are temporary.

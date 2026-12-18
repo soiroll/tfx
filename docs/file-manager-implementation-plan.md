@@ -66,6 +66,7 @@ This document tracks the implementation plan for turning `tfx` into a practical 
 - In-app `Developer → Show Performance Logs` menu toggle enables `PerformanceTrace` output without an environment variable; `TFX_PERFORMANCE_LOGS=1` still wins.
 - Left and right file panes can be swapped through a toolbar button, `View → Swap Left and Right Panes`, and `⌘⇧X`.
 - `Tab` / `Shift+Tab` cycle keyboard focus across folder tree → left pane → right pane; `Left` / `Right` arrows scroll the active file list horizontally.
+- Holding Shift while scrolling the mouse wheel over a file list scrolls it horizontally.
 - Toolbar icons show their keyboard shortcut on hover (`Reload  ⌘R`, `Open Terminal here  ⌘T`, etc.) via a centralized `Shortcuts` registry.
 - On first launch the left file pane is focused and the `..` parent-folder row is pre-selected when navigation up is possible.
 - `FileItem` uses an explicit `==` / `hash(into:)` on URL + size + modified + isHidden + isDirectory; the metadata prefetch worker warms the icon cache before the first paint; `loadHeader` prefetches `.isAliasFileKey` so `FileItem.init` no longer triggers a per-item kernel call; `volumeAvailableCapacity` is fetched asynchronously; `DirectoryWatcher` is skipped on non-local volumes; the status line shows a "Loading…" hint after a 500 ms grace period when a non-preserving reload is still waiting.
@@ -329,7 +330,7 @@ Track larger customization and extension work as separate follow-up phases.
 
 ### Future Phase A: Configuration Foundation
 
-- User-editable configuration files are stored under `~/Library/Application Support/tfx/`.
+- `config.toml` and user command scripts are stored beside `tfx.app`. On first launch after the location change, an existing config and scripts directory under `~/Library/Application Support/tfx/` are copied beside the app if no new config exists.
 - Declarative configuration, design overrides, filetype rules, and shortcut definitions use TOML.
 - Dynamic extension behavior uses Lua.
 - Transient UI state remains in `UserDefaults`.
@@ -343,7 +344,7 @@ Initial file layout:
 
 Acceptance criteria:
 
-- The app creates the configuration directory when needed.
+- The app creates its configuration file beside `tfx.app` when needed. The containing folder must be writable.
 - Missing configuration files fall back to built-in defaults.
 - Invalid TOML shows a readable error without preventing the app from launching.
 - UI state such as window frame, pane widths, and last folders remains in `UserDefaults`.

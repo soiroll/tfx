@@ -11,7 +11,7 @@ Project documentation should be written in English by default. `README.md` is th
 - Do not allow moving real folders within the folder tree.
 - Allow dragging files from the file view onto folders in the folder tree.
 - Treat pinned folders as shortcuts. Only their order in the `PINNED` section can be changed.
-- Store user-editable settings in `~/Library/Application Support/tfx/`.
+- Store `config.toml` and user command scripts beside `tfx.app`, allowing the app and its settings to move together.
 - Use TOML for declarative configuration, Lua for dynamic extension, and `UserDefaults` for UI state such as window size and pane widths.
 - Sandbox Lua in the initial implementation. Do not allow file mutation or external command execution.
 
@@ -139,6 +139,7 @@ Project documentation should be written in English by default. `README.md` is th
 - Left and right file panes can be swapped through a toolbar button (`arrow.left.arrow.right`, disabled when split is off), the `View → Swap Left and Right Panes` menu item, and `⌘⇧X`. `swapPanes()` in `TerminalFileManagerState` runs both panes through `navigate(to:)` so the swap records into history and `⌘[` rolls it back.
 - `Tab` and `Shift+Tab` cycle keyboard focus across folder tree → left file pane → right file pane (when split is on). Driven by `cycleKeyboardFocus(reverse:)` in `TerminalFileManagerKeyboard`.
 - `Left` / `Right` arrow keys now scroll the active file list horizontally instead of moving focus. `HorizontalScrollAccess` resolves the enclosing `NSScrollView` and registers a clamped-scroll closure on `FileBrowserModel.horizontalScrollHandler`.
+- Holding Shift while scrolling the mouse wheel over a file list scrolls it horizontally.
 - Keyboard shortcuts remapped to be shorter and more discoverable: `⌘T` (terminal), `⌘P` (preview), `⌘\\` (split), `⌘⇧X` (swap). Old slots (`⌘⇧T`, `⌘⌥P`, `⌘⌥S`, `⌘⌥X`) are released.
 - `Shortcuts` (`Infrastructure/ShortcutInfo.swift`) is the single source of truth for toolbar and menu shortcuts. Each entry produces both the `.keyboardShortcut(_:)` binding and a `displayString` used by the new `quickHelp(_:shortcut:text:)` overload, so toolbar icons show their shortcut on hover (e.g. `Reload  ⌘R`, `Swap left and right panes  ⌘⇧X`).
 - `View` menu (`ViewMenuCommands`) collects the layout toggles and the swap entry so they show up in the menu bar with their shortcuts. The swap shortcut is also wired directly in `handleKeyEvent` so it fires reliably even when the menu binding is suppressed by the menu item's disabled state.
@@ -268,13 +269,16 @@ Goal:
 
 - Introduce user-editable configuration so later items can build on it. This is the hub for §2.9, §2.10, §2.11, §2.12, and §2.13.
 
-Configuration directory:
+Configuration directory beside the app bundle:
 
 ```text
-~/Library/Application Support/tfx/
+/path/to/tfx/
+├── tfx.app
+├── config.toml
+└── scripts/
 ```
 
-Planned layout:
+Earlier planned layout:
 
 ```text
 config.toml
@@ -294,7 +298,7 @@ mono = "monospace"
 size = 13
 ```
 
-`config.toml` is created on demand at launch if it does not exist. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
+`config.toml` is created beside `tfx.app` on demand at launch if it does not exist. If it is missing and `~/Library/Application Support/tfx/config.toml` exists, tfx copies that file and the legacy `scripts` directory beside the app. Existing configuration files are never overwritten. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
 
 Tasks:
 

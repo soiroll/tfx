@@ -289,7 +289,7 @@ The `..` row is tracked separately through `isParentDirectorySelected`. Pressing
 | Extract Zip | Extracts a zip archive into a unique destination folder named from the archive. |
 
 `AppLaunchConfigurationLoader` reads `[terminal]` and `[openWith]` from
-`~/Library/Application Support/tfx/config.toml`. Terminal launch accepts either
+`config.toml` beside `tfx.app`. Terminal launch accepts either
 an app path or bundle identifier. File open behavior can be overridden per
 extension with app paths or bundle identifiers; unknown extensions keep the
 normal `NSWorkspace` default-app behavior.
@@ -328,7 +328,7 @@ Color tokens are surfaced through `Theme` (`tfx/Theme/Theme.swift`), a struct wi
 
 `DesignTokens` (`tfx/Theme/DesignTokens.swift`) wraps the base colors plus font and opacity tokens. `DesignStore` (`tfx/Theme/ThemeStore.swift`) is an `@MainActor`-isolated `ObservableObject` held by `tfxApp` via `@StateObject`.
 
-`DesignConfigurationLoader` creates and reads `~/Library/Application Support/tfx/config.toml`. The first supported TOML subset is deliberately small:
+`DesignConfigurationLoader` creates and reads `config.toml` beside `tfx.app`. If the new file is missing, it copies `~/Library/Application Support/tfx/config.toml` and its `scripts` directory when available. The first supported TOML subset is deliberately small:
 
 ```toml
 version = 1
@@ -497,13 +497,13 @@ Pinned folders are displayed in the saved array order. New pinned folders are ap
 | Command + Shift + . | Toggle hidden files. |
 
 Shortcut defaults live in `Shortcuts` / `ShortcutAction`. `ShortcutStore` loads
-`~/Library/Application Support/tfx/config.toml`, merges `[shortcuts]` overrides on top
+`config.toml` beside `tfx.app`, merges `[shortcuts]` overrides on top
 of the built-in defaults, and falls back to defaults if a shortcut is invalid
 or conflicts with another action. Toolbar bindings, hover help, View-menu
 bindings, file-list context menu shortcuts, and keyboard handling read from the
 same store so display text and actual bindings stay in sync.
 
-`Tab` cycling is driven by `cycleKeyboardFocus(reverse:)` in `TerminalFileManagerKeyboard`. Left / right arrow scrolling is wired through `FileBrowserModel.horizontalScrollHandler`, which is registered by a small `NSViewRepresentable` (`HorizontalScrollAccess`) that resolves the enclosing `NSScrollView` and clamps scrolling to the document bounds.
+`Tab` cycling is driven by `cycleKeyboardFocus(reverse:)` in `TerminalFileManagerKeyboard`. Left / right arrow scrolling is wired through `FileBrowserModel.horizontalScrollHandler`, which is registered by a small `NSViewRepresentable` (`HorizontalScrollAccess`) that resolves the enclosing `NSScrollView` and clamps scrolling to the document bounds. A local scroll-wheel monitor in `HorizontalScrollAccess` converts Shift-wheel events over a horizontally scrollable file list into horizontal movement before the nested vertical list can consume them.
 
 On first appear the left file pane is activated and the `..` parent-folder row is pre-selected when `leftModel.canGoUp` is true. A pending open-from-Finder request always takes precedence and sets its own focus.
 
