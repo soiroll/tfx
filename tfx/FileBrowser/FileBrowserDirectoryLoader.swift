@@ -42,8 +42,9 @@ enum FileBrowserDirectoryLoader {
                 return
             }
 
-            let result = FileBrowserDirectoryReader.loadHeader(for: directory)
+            let result = FileBrowserDirectoryReader.loadHeader(for: directory, cancellation: cancellation)
             PerformanceTrace.log("directory-header", startedAt: headerStart, detail: directory.path)
+            guard !cancellation.isCancelled else { return }
             publishHeader(result)
 
             guard case let .success(header) = result else { return }

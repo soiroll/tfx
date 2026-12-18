@@ -16,6 +16,9 @@ extension FileBrowserModel {
             return String(localized: "Subfolder search: enter a query")
         }
 
+        if !isSubfolderSearchRunning, subfolderSearchHitCount >= FileBrowserDirectoryReader.maximumChildren {
+            return String(localized: "Search stopped at \(subfolderSearchHitCount) results. Narrow the query.")
+        }
         if isSubfolderSearchRunning {
             if subfolderSearchSkippedFolderCount > 0 {
                 return String(localized: "Searching: depth \(subfolderSearchDepth), \(subfolderSearchProcessedFolderCount) folders, \(subfolderSearchSkippedFolderCount) skipped, \(subfolderSearchHitCount) hits")

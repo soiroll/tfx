@@ -6,9 +6,9 @@ extension FileBrowserFolderSupport {
         let loadStart = PerformanceTrace.now()
         do {
             let options: FileManager.DirectoryEnumerationOptions = showsHiddenFiles ? [.skipsPackageDescendants] : [.skipsHiddenFiles, .skipsPackageDescendants]
-            let children = try FileManager.default.contentsOfDirectory(
+            let children = try FileBrowserDirectoryReader.boundedChildren(
                 at: url,
-                includingPropertiesForKeys: [.isDirectoryKey, .isAliasFileKey, .isHiddenKey],
+                keys: [.isDirectoryKey, .isAliasFileKey, .isHiddenKey],
                 options: options
             )
 

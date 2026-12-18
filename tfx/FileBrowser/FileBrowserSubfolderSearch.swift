@@ -74,10 +74,11 @@ enum FileBrowserSubfolderSearch {
                     }
 
                     do {
-                        let urls = try fileManager.contentsOfDirectory(
+                        let urls = try FileBrowserDirectoryReader.boundedChildren(
                             at: directory,
-                            includingPropertiesForKeys: resourceKeys,
-                            options: [.skipsPackageDescendants]
+                            keys: resourceKeys,
+                            options: [.skipsPackageDescendants],
+                            isCancelled: { cancellation.isCancelled }
                         )
 
                         for url in urls {
@@ -108,7 +109,11 @@ enum FileBrowserSubfolderSearch {
                             // as search *results*; Finder skips
                             // descending them too.
                             if isDirectory, values?.isSymbolicLink != true {
-                                nextDepthDirectories.append(url.standardizedFileURL)
+                                if nextDepthDirectories.count < FileBrowserDirectoryReader.maximumChildren {
+                                    nextDepthDirectories.append(url.standardizedFileURL)
+                                } else {
+                                    skippedFolderCount += 1
+                                }
                             }
 
                             // Cheap name gate first; the full
@@ -121,6 +126,14 @@ enum FileBrowserSubfolderSearch {
                                 : fileName.localizedLowercase
                             guard matchName.contains(query) else { continue }
 
+                            if hitCount >= FileBrowserDirectoryReader.maximumChildren {
+                                if !pendingItems.isEmpty { publishBatch(pendingItems) }
+                                publishProgress(SubfolderSearchProgress(depth: depth,
+                                    processedFolderCount: processedFolderCount,
+                                    skippedFolderCount: skippedFolderCount + 1, hitCount: hitCount))
+                                publishCompletion(true)
+                                return
+                            }
                             pendingItems.append(FileItem(url: url))
                             hitCount += 1
 
