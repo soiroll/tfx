@@ -122,3 +122,11 @@
 - Git `core.fsmonitor` と `safe.directory` の仕様: <https://git-scm.com/docs/git-config>
 - GitHub Actions の安全な利用: <https://docs.github.com/en/actions/reference/security/secure-use>
 - xterm.js の Security ページ: <https://github.com/xtermjs/xterm.js/security>
+
+## 2026-12-19 再確認（c8b9a26 からの変更）
+
+- H1 は部分対策。GitStatusReader の全呼び出しで fsmonitor、フック、再帰設定、端末プロンプトを抑制した。フィルター等の設定は残る。初回実行前の信頼確認の仕様はプロダクト責任者の判断待ち。未信頼リポジトリでの安全性は保証しない。
+- H2 は非置換コピーを同じ親ディレクトリの専用領域で作成し、renamex_np の RENAME_EXCL で確定する。非対応ボリュームでは失敗として原本を残す。競合時に既存ファイルを保持することをテストする。
+- H3 は列挙失敗、特殊ファイル、読み取り失敗時に確定を中止する。名前付きパイプはファイル調整前に拒否する。コピー中の原本変更、拡張属性の完全な保持、ネットワークボリュームでの障害は未検証。実機で別ボリューム移動時の原本保持を確認すること。
+- プレビューは通常ファイルのみに限定し、テキストと Markdown の外部画像検出は 50 MiB、埋め込み画像は各 25 MiB まで。総画像量やデコード後のメモリは別途制御が必要。
+- H4〜H6 は未対応。コマンド展開とリリース手順の変更は今回行っていない。公開操作、攻撃実証は実施していない。
