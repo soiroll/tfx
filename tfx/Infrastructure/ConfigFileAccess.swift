@@ -106,7 +106,7 @@ final class ConfigFileWatcher: ObservableObject {
         ) { [weak self] in
             guard let self else { return }
             // The directory watch fires for any entry in
-            // Application Support/tfx — gate on config.toml's
+            // the app’s parent directory — gate on config.toml's
             // modification date so unrelated files there don't
             // trigger spurious full config reloads.
             let current = Self.modificationDate(of: configURL)

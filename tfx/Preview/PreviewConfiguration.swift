@@ -63,30 +63,11 @@ final class PreviewConfigurationStore: ObservableObject {
 }
 
 enum PreviewConfigurationLoader {
-    static let appSupportDirectoryName = "tfx"
-    static let fileName = "config.toml"
-
     static func load(fileManager: FileManager = .default) throws -> PreviewConfiguration {
-        let configURL = try configFileURL(fileManager: fileManager)
-        guard fileManager.fileExists(atPath: configURL.path) else {
-            return .default
-        }
+        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
 
         let source = try String(contentsOf: configURL, encoding: .utf8)
         return try parse(source)
-    }
-
-    static func configFileURL(fileManager: FileManager = .default) throws -> URL {
-        guard let appSupportURL = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw PreviewConfigurationError.applicationSupportDirectoryUnavailable
-        }
-
-        return appSupportURL
-            .appendingPathComponent(appSupportDirectoryName, isDirectory: true)
-            .appendingPathComponent(fileName, isDirectory: false)
     }
 
     static func parse(_ source: String) throws -> PreviewConfiguration {
@@ -204,7 +185,6 @@ enum PreviewConfigurationLoader {
 }
 
 enum PreviewConfigurationError: LocalizedError {
-    case applicationSupportDirectoryUnavailable
     case invalidAssignment(line: Int)
     case invalidString(line: Int)
     case invalidNumber(line: Int)
@@ -215,8 +195,6 @@ enum PreviewConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .applicationSupportDirectoryUnavailable:
-            return "Application Support directory is unavailable."
         case let .invalidAssignment(line):
             return "Invalid preview assignment at line \(line)."
         case let .invalidString(line):

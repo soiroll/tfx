@@ -7,6 +7,13 @@ import Testing
 @Suite("DesignConfiguration")
 struct DesignConfigurationTests {
     @Test
+    func configFileIsBesideApplicationBundle() {
+        let app = URL(fileURLWithPath: "/Applications/Portable Folder/tfx.app", isDirectory: true)
+        let expected = URL(fileURLWithPath: "/Applications/Portable Folder/config.toml")
+        #expect(DesignConfigurationLoader.configFileURL(bundleURL: app) == expected)
+    }
+
+    @Test
     func parsesFontBlock() throws {
         let configuration = try DesignConfigurationLoader.parse("""
         version = 1

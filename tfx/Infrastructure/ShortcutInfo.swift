@@ -309,26 +309,10 @@ final class ShortcutStore: ObservableObject {
 }
 
 enum ShortcutConfigurationLoader {
-    static let appSupportDirectoryName = "tfx"
-    static let fileName = "config.toml"
-
     static func load(fileManager: FileManager = .default) throws -> [ShortcutAction: ShortcutInfo] {
-        let configURL = try ensureConfigFile(fileManager: fileManager)
+        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
         let source = try String(contentsOf: configURL, encoding: .utf8)
         return try parse(source)
-    }
-
-    static func configFileURL(fileManager: FileManager = .default) throws -> URL {
-        guard let appSupportURL = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw ShortcutConfigurationError.applicationSupportDirectoryUnavailable
-        }
-
-        return appSupportURL
-            .appendingPathComponent(appSupportDirectoryName, isDirectory: true)
-            .appendingPathComponent(fileName, isDirectory: false)
     }
 
     static func parse(_ source: String) throws -> [ShortcutAction: ShortcutInfo] {
@@ -388,24 +372,6 @@ enum ShortcutConfigurationLoader {
         }
 
         return ParsedShortcutConfiguration(shortcuts: resolved, explicitlySet: explicitlySet)
-    }
-
-    private static func ensureConfigFile(fileManager: FileManager) throws -> URL {
-        let configURL = try configFileURL(fileManager: fileManager)
-        let directoryURL = configURL.deletingLastPathComponent()
-
-        if !fileManager.fileExists(atPath: directoryURL.path) {
-            try fileManager.createDirectory(
-                at: directoryURL,
-                withIntermediateDirectories: true
-            )
-        }
-
-        if !fileManager.fileExists(atPath: configURL.path) {
-            try defaultConfigSource.write(to: configURL, atomically: true, encoding: .utf8)
-        }
-
-        return configURL
     }
 
     private static func validateConflicts(
@@ -524,56 +490,9 @@ enum ShortcutConfigurationLoader {
         return parsed
     }
 
-    private static let defaultConfigSource = """
-    version = 1
-
-    [font]
-    ui = "system"
-    mono = "monospace"
-    size = 13
-
-    [shortcuts]
-    reload = "cmd+r"
-    openTerminal = "cmd+t"
-    togglePreview = "cmd+p"
-    quickPreview = "space"
-    toggleSplit = "cmd+backslash"
-    swapPanes = "cmd+shift+x"
-    focusSearch = "cmd+f"
-    toggleHidden = "cmd+shift+."
-    goBack = "cmd+["
-    goForward = "cmd+]"
-    goUp = "cmd+up"
-    openItem = "cmd+o"
-    newFolder = "cmd+n"
-    newFile = "cmd+shift+n"
-    rename = "cmd+return"
-    moveToTrash = "cmd+backspace"
-    compressToZip = "cmd+option+z"
-    extractZip = "cmd+option+e"
-    copyItems = "cmd+c"
-    cutItems = "cmd+x"
-    pasteItems = "cmd+v"
-    movePasteItems = "cmd+option+v"
-    selectAll = "cmd+a"
-    revealInFinder = "cmd+option+r"
-    copyPath = "cmd+option+c"
-    newTab = "cmd+shift+t"
-    closeTab = "cmd+w"
-    previousTab = "cmd+shift+["
-    nextTab = "cmd+shift+]"
-    toggleTerminalPane = "cmd+option+t"
-    focusTerminalPane = "cmd+option+shift+t"
-    toggleRendered = "cmd+shift+r"
-    loadExternalImages = "cmd+shift+i"
-    focusFilePane = "cmd+option+shift+j"
-    editConfig = "cmd+,"
-    getInfo = "cmd+i"
-    """
 }
 
 enum ShortcutConfigurationError: LocalizedError {
-    case applicationSupportDirectoryUnavailable
     case invalidAssignment(line: Int)
     case invalidString(line: Int)
     case invalidNumber(line: Int)
@@ -584,8 +503,6 @@ enum ShortcutConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .applicationSupportDirectoryUnavailable:
-            return "Application Support directory is unavailable."
         case let .invalidAssignment(line):
             return "Invalid shortcut assignment at line \(line)."
         case let .invalidString(line):

@@ -196,8 +196,12 @@ The sync button moves the active file pane, while `open -a tfx .` and `tfx` alwa
 tfx creates and reads its user configuration from:
 
 ```text
-~/Library/Application Support/tfx/
+/path/to/tfx/
+├── tfx.app
+└── config.toml
 ```
+
+The folder containing `tfx.app` must be writable. If the new configuration file is missing, tfx copies an existing `config.toml` and `scripts` from `~/Library/Application Support/tfx/`.
 
 The current configuration supports compact `[font]`, `[colors]`, `[opacity]`,
 `[shortcuts]`, `[terminal]`, `[openWith]`, `[naming]`, and `[[commands]]` blocks in `config.toml`:

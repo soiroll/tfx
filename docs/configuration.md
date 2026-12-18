@@ -5,8 +5,12 @@ English | [日本語](configuration.ja.md)
 tfx stores user-editable configuration in:
 
 ```text
-~/Library/Application Support/tfx/
+/path/to/tfx/
+├── tfx.app
+└── config.toml
 ```
+
+The folder containing `tfx.app` must be writable. If the new configuration file is missing, tfx copies an existing `config.toml` and `scripts` from `~/Library/Application Support/tfx/`.
 
 The main configuration file is `config.toml`. It contains design settings,
 startup layout settings, shortcut overrides, terminal-app settings,

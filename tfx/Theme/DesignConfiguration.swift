@@ -13,7 +13,6 @@ struct DesignConfiguration {
 }
 
 enum DesignConfigurationLoader {
-    static let appSupportDirectoryName = "tfx"
     static let fileName = "config.toml"
 
     static func load(fileManager: FileManager = .default) throws -> DesignConfiguration {
@@ -22,16 +21,8 @@ enum DesignConfigurationLoader {
         return try parse(source)
     }
 
-    static func configFileURL(fileManager: FileManager = .default) throws -> URL {
-        guard let appSupportURL = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw DesignConfigurationError.applicationSupportDirectoryUnavailable
-        }
-
-        return appSupportURL
-            .appendingPathComponent(appSupportDirectoryName, isDirectory: true)
+    static func configFileURL(bundleURL: URL = Bundle.main.bundleURL) -> URL {
+        bundleURL.deletingLastPathComponent()
             .appendingPathComponent(fileName, isDirectory: false)
     }
 
@@ -40,7 +31,7 @@ enum DesignConfigurationLoader {
     /// "Edit Config File…" action can guarantee the file exists before
     /// handing it to an editor.
     static func ensureConfigFile(fileManager: FileManager = .default) throws -> URL {
-        let configURL = try configFileURL(fileManager: fileManager)
+        let configURL = configFileURL()
         let directoryURL = configURL.deletingLastPathComponent()
 
         if !fileManager.fileExists(atPath: directoryURL.path) {
@@ -51,7 +42,20 @@ enum DesignConfigurationLoader {
         }
 
         if !fileManager.fileExists(atPath: configURL.path) {
-            try defaultConfigSource.write(to: configURL, atomically: true, encoding: .utf8)
+            let legacyDirectory = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("tfx", isDirectory: true)
+            let legacyConfig = legacyDirectory?.appendingPathComponent(fileName)
+            if let legacyDirectory, let legacyConfig,
+               fileManager.fileExists(atPath: legacyConfig.path) {
+                let legacyScripts = legacyDirectory.appendingPathComponent("scripts", isDirectory: true)
+                let scripts = directoryURL.appendingPathComponent("scripts", isDirectory: true)
+                if fileManager.fileExists(atPath: legacyScripts.path), !fileManager.fileExists(atPath: scripts.path) {
+                    try fileManager.copyItem(at: legacyScripts, to: scripts)
+                }
+                try fileManager.copyItem(at: legacyConfig, to: configURL)
+            } else {
+                try Data(defaultConfigSource.utf8).write(to: configURL, options: .withoutOverwriting)
+            }
         }
 
         return configURL
@@ -446,7 +450,6 @@ private enum ConfiguredFontRegistrar {
 }
 
 enum DesignConfigurationError: LocalizedError {
-    case applicationSupportDirectoryUnavailable
     case invalidAssignment(line: Int)
     case invalidString(line: Int)
     case invalidNumber(line: Int)
@@ -457,8 +460,6 @@ enum DesignConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .applicationSupportDirectoryUnavailable:
-            return "Application Support directory is unavailable."
         case let .invalidAssignment(line):
             return "Invalid config assignment at line \(line)."
         case let .invalidString(line):

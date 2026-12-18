@@ -115,34 +115,15 @@ final class UserCommandStore: ObservableObject {
 }
 
 enum UserCommandConfigurationLoader {
-    static let appSupportDirectoryName = "tfx"
-    static let fileName = "config.toml"
-
     static func load(fileManager: FileManager = .default) throws -> [UserCommand] {
-        let configURL = try configFileURL(fileManager: fileManager)
-        guard fileManager.fileExists(atPath: configURL.path) else {
-            return []
-        }
+        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
 
         let source = try String(contentsOf: configURL, encoding: .utf8)
         return try parse(source)
     }
 
-    static func configFileURL(fileManager: FileManager = .default) throws -> URL {
-        guard let appSupportURL = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw UserCommandConfigurationError.applicationSupportDirectoryUnavailable
-        }
-
-        return appSupportURL
-            .appendingPathComponent(appSupportDirectoryName, isDirectory: true)
-            .appendingPathComponent(fileName, isDirectory: false)
-    }
-
     static func scriptsDirectory(fileManager: FileManager = .default) throws -> URL {
-        let directory = try configFileURL(fileManager: fileManager)
+        let directory = DesignConfigurationLoader.configFileURL()
             .deletingLastPathComponent()
             .appendingPathComponent("scripts", isDirectory: true)
         if !fileManager.fileExists(atPath: directory.path) {
@@ -400,7 +381,6 @@ private struct UserCommandDraft {
 }
 
 enum UserCommandConfigurationError: LocalizedError {
-    case applicationSupportDirectoryUnavailable
     case invalidCommand(commandIndex: Int, name: String?, line: Int, message: String)
     case invalidAssignment(line: Int)
     case invalidString(line: Int)
@@ -413,8 +393,6 @@ enum UserCommandConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .applicationSupportDirectoryUnavailable:
-            return "Application Support directory is unavailable."
         case let .invalidCommand(commandIndex, name, line, message):
             let commandName = name.map { " \"\($0)\"" } ?? ""
             return "Invalid user command #\(commandIndex)\(commandName) at line \(line): \(message)"
@@ -439,8 +417,6 @@ enum UserCommandConfigurationError: LocalizedError {
 
     fileprivate var commandContextMessage: String {
         switch self {
-        case .applicationSupportDirectoryUnavailable:
-            return "Application Support directory is unavailable."
         case let .invalidCommand(_, _, _, message):
             return message
         case .invalidAssignment:

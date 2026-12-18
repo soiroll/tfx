@@ -196,8 +196,12 @@ tfx                    # 同じ動作（open を使わない場合）
 tfx はユーザー設定を次の場所に作成し、読み込みます。
 
 ```text
-~/Library/Application Support/tfx/
+/path/to/tfx/
+├── tfx.app
+└── config.toml
 ```
+
+`tfx.app` と同じフォルダに書き込み権限が必要です。既存の `~/Library/Application Support/tfx/` に設定がある場合、新しい設定ファイルが存在しないときに `config.toml` と `scripts` をコピーします。
 
 現在対応している設定は、`config.toml` のコンパクトな `[font]`、`[colors]`、`[opacity]`、
 `[shortcuts]`、`[terminal]`、`[openWith]`、`[naming]`、`[[commands]]` ブロックです。
