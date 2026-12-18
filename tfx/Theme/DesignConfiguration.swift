@@ -17,8 +17,16 @@ enum DesignConfigurationLoader {
 
     static func load(fileManager: FileManager = .default) throws -> DesignConfiguration {
         let configURL = try ensureConfigFile(fileManager: fileManager)
-        let source = try String(contentsOf: configURL, encoding: .utf8)
+        let source = try DesignConfigurationLoader.readSource(at: configURL)
         return try parse(source)
+    }
+
+    static func readSource(at url: URL) throws -> String {
+        let bytes = try PreviewTextLoader.readRegularFile(url, limit: 1_048_576)
+        guard let source = String(data: bytes, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        return source
     }
 
     static func configFileURL(bundleURL: URL = Bundle.main.bundleURL) -> URL {

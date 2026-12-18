@@ -311,7 +311,7 @@ final class ShortcutStore: ObservableObject {
 enum ShortcutConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> [ShortcutAction: ShortcutInfo] {
         let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
-        let source = try String(contentsOf: configURL, encoding: .utf8)
+        let source = try DesignConfigurationLoader.readSource(at: configURL)
         return try parse(source)
     }
 

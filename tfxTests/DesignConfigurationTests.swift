@@ -1,11 +1,24 @@
 #if os(macOS)
 import CoreGraphics
 import SwiftUI
+import Foundation
 import Testing
 @testable import tfx
 
 @Suite("DesignConfiguration")
 struct DesignConfigurationTests {
+    @Test
+    func rejectsOversizedAndInvalidConfigurationFiles() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(repeating: 65, count: 1_048_577).write(to: url)
+        #expect(throws: Error.self) { try DesignConfigurationLoader.readSource(at: url) }
+        try Data([255]).write(to: url)
+        #expect(throws: Error.self) { try DesignConfigurationLoader.readSource(at: url) }
+        try Data("version = 1".utf8).write(to: url)
+        #expect(try DesignConfigurationLoader.readSource(at: url) == "version = 1")
+    }
+
     @Test
     func configFileIsBesideApplicationBundle() {
         let app = URL(fileURLWithPath: "/Applications/Portable Folder/tfx.app", isDirectory: true)

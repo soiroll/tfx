@@ -95,7 +95,7 @@ enum AppLaunchConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> AppLaunchConfiguration {
         let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
 
-        let source = try String(contentsOf: configURL, encoding: .utf8)
+        let source = try DesignConfigurationLoader.readSource(at: configURL)
         return try parse(source)
     }
 
