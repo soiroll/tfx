@@ -39,7 +39,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.setURLSchemeHandler(
-            TerminalDocumentHandler(html: htmlDocument()),
+            TerminalDocumentHandler(html: Self.htmlDocument(theme: theme, design: design)),
             forURLScheme: TerminalDocumentHandler.scheme
         )
 
@@ -84,7 +84,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         nsView.stopLoading()
     }
 
-    private func htmlDocument() -> String {
+    static func htmlDocument(theme: Theme, design: DesignTokens) -> String {
         let terminalTheme = XtermTheme(theme: theme, design: design)
         return """
         <!doctype html>
@@ -159,6 +159,8 @@ struct XtermTerminalWebView: NSViewRepresentable {
             scrollback: 5000,
             theme: \(terminalTheme.json)
           });
+          // Terminal output must never initiate a system clipboard operation.
+          term.parser.registerOscHandler(52, () => true);
           term.loadAddon(fitAddon);
           term.open(document.getElementById('terminal'));
           term.onData(data => {
@@ -200,17 +202,12 @@ struct XtermTerminalWebView: NSViewRepresentable {
           };
           window.addEventListener('resize', fitAndReport);
           new ResizeObserver(fitAndReport).observe(document.body);
-          requestAnimationFrame(() => {
-            fitAndReport();
-            // No `term.focus()` here on purpose: that call fires
-            // the `focusin` listener below (which posts
-            // `terminalFocus` to Swift) and would steal focus
-            // from the file pane at launch. Focus is requested
-            // explicitly by Swift via `window.tfxFocus()` when
-            // the user toggles the terminal on or hits the
-            // focus-terminal shortcut.
-            window.webkit.messageHandlers.terminalReady.postMessage({ cols: term.cols, rows: term.rows });
-          });
+          // The host may keep the WebView hidden until the terminal pane opens.
+          // A hidden document need not receive animation frames.
+          fitAndReport();
+          window.webkit.messageHandlers.terminalReady.postMessage({ cols: term.cols, rows: term.rows });
+          requestAnimationFrame(fitAndReport);
+
         } catch (error) {
           tfxReportError(error);
         }
@@ -229,7 +226,6 @@ struct XtermTerminalWebView: NSViewRepresentable {
         weak var webView: WKWebView?
 
         private var outputCancellable: AnyCancellable?
-        private var pendingOutput: [String] = []
         private var isReady = false
         private var didAllowDocumentLoad = false
 
@@ -383,15 +379,12 @@ struct XtermTerminalWebView: NSViewRepresentable {
         }
 
         private func write(_ output: String) {
-            guard isReady else {
-                pendingOutput.append(output)
-                return
-            }
+            // The model keeps a bounded replay buffer until the page is ready.
+            guard isReady else { return }
             evaluate("window.tfxWrite(\(Self.jsonString(output)));")
         }
 
         private func syncCurrentOutput() {
-            pendingOutput.removeAll()
             guard !model.rawTerminalTranscript.isEmpty else { return }
             write(model.rawTerminalTranscript)
         }

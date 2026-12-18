@@ -22,20 +22,17 @@ struct BuiltInTerminalModelTests {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(
-            TerminalDocumentHandler(html: """
-            <!doctype html><script>
-            window.webkit.messageHandlers.terminalReady.postMessage({cols: 80, rows: 24});
-            </script>
-            """),
+            TerminalDocumentHandler(html: XtermTerminalWebView.htmlDocument(theme: .default, design: .default)),
             forURLScheme: TerminalDocumentHandler.scheme
         )
-        configuration.userContentController.add(coordinator, name: "terminalReady")
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let names = ["terminalReady", "terminalInput", "terminalFocus", "terminalResize", "terminalError"]
+        for name in names { configuration.userContentController.add(coordinator, name: name) }
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 640, height: 360), configuration: configuration)
         coordinator.webView = webView
         webView.navigationDelegate = coordinator
         defer {
             model.close()
-            configuration.userContentController.removeScriptMessageHandler(forName: "terminalReady")
+            for name in names { configuration.userContentController.removeScriptMessageHandler(forName: name) }
             webView.stopLoading()
         }
 
@@ -43,7 +40,7 @@ struct BuiltInTerminalModelTests {
         for _ in 0..<80 where !model.isRunning {
             try await Task.sleep(for: .milliseconds(100))
         }
-        #expect(model.isRunning)
+        #expect(model.isRunning, "Terminal transcript: \(model.transcript)")
 
         // A later navigation away from the local page is rejected.
         webView.load(URLRequest(url: URL(string: "about:blank")!))
