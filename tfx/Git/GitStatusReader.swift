@@ -280,7 +280,13 @@ enum GitStatusReader {
         // Git decoration silently degrades to "no badges".
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = arguments
+        // Browsing should not launch a configured filesystem monitor or hooks.
+        // Other repository settings (including filters) still require trust.
+        process.arguments = [
+            "-c", "core.fsmonitor=false",
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "submodule.recurse=false"
+        ] + arguments
         process.currentDirectoryURL = directory
 
         // Inherit a minimal, deterministic environment. Avoid pulling
@@ -290,6 +296,7 @@ enum GitStatusReader {
         var env = ProcessInfo.processInfo.environment.filter { key, _ in
             key == "PATH" || key == "HOME" || key.hasPrefix("XPC_")
         }
+        env["GIT_TERMINAL_PROMPT"] = "0"
         env["LC_ALL"] = "C"
         env["GIT_OPTIONAL_LOCKS"] = "0"  // avoid touching .git/index.lock
         process.environment = env
