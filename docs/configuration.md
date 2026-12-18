@@ -235,6 +235,14 @@ tokens keep the built-in tfx base color.
 
 #### Git Status
 
+Automatic Git status is disabled until you trust the repository using the
+file-pane status line or context menu. Trust is stored for the canonical work
+tree and its Git metadata, and changes to the Git directory or configuration
+require fresh approval. Use the repository context menu to revoke trust, or
+revoke all repositories from the app menu. Automatic status uses local Git
+configuration without includes, skips global/system configuration and skips
+submodule status checks. User-invoked Git commands continue to use Git normally.
+
 | Key | Description |
 | --- | --- |
 | `gitModified` | Modified file badge. |
@@ -547,7 +555,7 @@ Supported keys:
 | `requireGit` | boolean | `false` | Show only inside a Git work tree. |
 | `terminal` | boolean | `false` | Stream stdout/stderr to the built-in terminal pane's Output tab. |
 | `shortcut` | string | none | Shortcut using the same grammar as `[shortcuts]`. |
-| `shell` | string | `$SHELL` or `/bin/zsh` | Shell used to run the command. |
+| `shell` | string | `$SHELL` or `/bin/zsh` | Supported shells are `/bin/sh`, `/bin/bash`, and `/bin/zsh`. |
 
 Tokens in `run`:
 
@@ -562,9 +570,21 @@ Tokens in `run`:
 | `{cwd}` | Current folder regardless of selection. |
 | `{scripts}` | `scripts` folder next to `config.toml`, created on demand. |
 
-Path-like tokens are shell-quoted automatically. `{scripts}` is substituted as
-a raw path, so quote it in `run` if the path may contain spaces. Environment
-variables in `$NAME` or `${NAME}` form are expanded before token substitution.
+Use template tokens as bare shell arguments, such as `file {path}`, or assign a
+single-value token to a variable, such as `project={name}`. tfx passes each value
+as a separate positional argument to the shell, including each item of `{paths}`.
+To combine a token with other text, assign it first and quote the shell variable,
+for example `scripts={scripts}; "$scripts/tool.sh"`. Quoted, escaped, embedded,
+and nested token forms are rejected. Place token assignments before command
+substitutions and other complex shell constructs. Commands using tokens cannot
+contain here-documents or backticks. Environment references such as `"$NAME"` or
+`"${NAME}"` are expanded by the shell at runtime.
+
+Every new or changed command requires approval when first invoked from a menu or
+shortcut. Approval includes the effective shell and all command settings. You can
+revoke approvals from the app menu. Approved scripts run with your account's
+permissions. Use `--` where the command supports it to terminate option parsing,
+and handle filenames as data in your script.
 
 User-defined commands run in their own process. The process working directory
 is the parent folder of the first selected item, or the current folder when
@@ -577,8 +597,8 @@ When a user-defined command contains an invalid value, the configuration alert
 includes the command number and, if already parsed, the command name. This makes
 errors such as an invalid `target` easier to locate in a long `config.toml`.
 
-Multi-line scripts can be written with TOML literal strings. They are written
-to a temporary script file and run through `shell`.
+Multi-line scripts can be written with TOML literal strings. The shell executes
+the script body directly without creating a temporary file or loading login profiles.
 
 ```toml
 [[commands]]

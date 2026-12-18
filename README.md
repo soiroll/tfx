@@ -37,7 +37,7 @@ English | [日本語](README.ja.md)
 - Browse zip archives without extracting them
 - Copy files from browsed zip archives
 - Open a terminal app at the current folder
-- Built-in command terminal pane that starts in the active folder and accepts file/folder drops onto the terminal to insert shell-quoted paths. The shell session is kept alive while the pane is hidden — re-opening returns to the same shell with its history and environment intact. `exit` / Ctrl-D ends the session and the next opening starts fresh. A toolbar button syncs the active file pane to the shell's current working directory (`open -a tfx .` or `tfx` from the shell shows it in the left pane instead); when tmux is running, `tmux display-message` is queried so the active tmux pane's cwd is reflected rather than the cwd that tmux was launched from. Running `tfx [folder]` in the built-in terminal shows the folder in that same tfx instead of opening another window.
+- Built-in command terminal pane that starts in the active folder and copies shell-quoted paths to the clipboard when files or folders are dropped onto the terminal, ready for explicit paste. The shell session is kept alive while the pane is hidden — re-opening returns to the same shell with its history and environment intact. `exit` / Ctrl-D ends the session and the next opening starts fresh. A toolbar button syncs the active file pane to the shell's current working directory (`open -a tfx .` or `tfx` from the shell shows it in the left pane instead); when tmux is running, `tmux display-message` is queried so the active tmux pane's cwd is reflected rather than the cwd that tmux was launched from. Running `tfx [folder]` in the built-in terminal shows the folder in that same tfx instead of opening another window.
 - New File, New Folder, inline Rename, Move to Trash, and Reveal in Finder
 - "Open With" submenu listing applications that can open the file, with an "Other…" picker
 - Auto-refresh: each file pane updates automatically when its directory changes externally
@@ -46,6 +46,8 @@ English | [日本語](README.ja.md)
 - Copy, Cut, Paste, Finder pasteboard interoperability, and same-name conflict handling
 - Finder aliases and directory symlinks are resolved for navigation
 - Search, hidden-file toggle, and sorting
+- Git status requires explicit, revocable trust for each repository; configuration changes invalidate approval
+- User-defined commands require approval before execution
 - Multi-selection with Command-click
 - Range selection with Shift + arrow keys, Shift-click, and mouse drag
 - Subfolder search with progress and cancellation
@@ -141,7 +143,7 @@ tfx                    # show the shell's current directory
 tfx --new ~/Documents  # open a new window
 ```
 
-The built-in terminal tells the command which tfx owns it through the `TFX_PID` environment variable. If that tfx is no longer running (for example, in a tmux session started from an earlier tfx), `tfx` opens a new window as usual.
+The built-in terminal passes its host identity and a private session capability through environment variables. The command forwards a folder through an authenticated local socket. If that tfx is no longer running (for example, in a tmux session started from an earlier tfx), `tfx` opens a new window as usual.
 
 To show the terminal's current directory in the file list, there are two ways besides the toolbar sync button:
 
