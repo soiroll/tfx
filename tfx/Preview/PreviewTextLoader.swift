@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 
 /// Shared file loader for the text-based previews (raw text, JSON, CSV).
@@ -14,7 +15,7 @@ import Foundation
 /// neutral "file too large to preview" message instead of attempting
 /// the load. Network-mounted or FileProvider-backed files report the
 /// metadata size cheaply, so the cap check is essentially free.
-enum PreviewTextLoader {
+nonisolated enum PreviewTextLoader {
     /// Hard cap on the bytes a single text-based preview will load
     /// into memory. 50 MB comfortably fits typical source files, logs,
     /// and CSV dumps while keeping a misbehaving file from exhausting
@@ -28,17 +29,42 @@ enum PreviewTextLoader {
     }
 
     static func load(at url: URL) -> Outcome {
-        let resourceValues = try? url.resourceValues(forKeys: [.fileSizeKey])
-        let size = Int64(resourceValues?.fileSize ?? 0)
-        if size > maxBytes {
-            return .tooLarge(actualBytes: size)
+        do {
+            let data = try readRegularFile(url, limit: Int(maxBytes))
+            return .success(String(decoding: data, as: UTF8.self))
+        } catch let error as SizeLimitExceeded {
+            return .tooLarge(actualBytes: error.size)
+        } catch {
+            return .success("")
         }
+    }
 
-        if let text = try? String(contentsOf: url, encoding: .utf8) {
-            return .success(text)
+    private struct SizeLimitExceeded: Error {
+        let size: Int64
+    }
+
+    /// Check the opened descriptor and enforce the budget even if the file grows.
+    static func readRegularFile(_ url: URL, limit: Int) throws -> Data {
+        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
+        guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadUnknown)
         }
-        let data = (try? Data(contentsOf: url)) ?? Data()
-        return .success(String(decoding: data, as: UTF8.self))
+        guard info.st_size <= limit else { throw SizeLimitExceeded(size: info.st_size) }
+        var data = Data()
+        data.reserveCapacity(Int(info.st_size))
+        while let chunk = try file.read(upToCount: min(1 << 20, limit - data.count + 1)),
+              !chunk.isEmpty {
+            if chunk.count > limit - data.count {
+                throw SizeLimitExceeded(size: Int64(data.count + chunk.count))
+            }
+            data.append(chunk)
+        }
+        return data
     }
 
     /// User-visible label for the "too big to preview" placeholder.

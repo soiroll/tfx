@@ -124,12 +124,7 @@ struct PreviewPane: View {
         var found: Set<URL> = []
         for url in targets {
             let hasExternalImage = await Task.detached(priority: .utility) { () -> Bool in
-                let markdown: String
-                if let utf8 = try? String(contentsOf: url, encoding: .utf8) {
-                    markdown = utf8
-                } else {
-                    markdown = String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self)
-                }
+                guard case let .success(markdown) = PreviewTextLoader.load(at: url) else { return false }
                 return MarkdownInlineHTML.containsExternalImageReference(in: markdown)
             }.value
             if Task.isCancelled { return }

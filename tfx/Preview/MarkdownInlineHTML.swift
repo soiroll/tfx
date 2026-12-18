@@ -111,12 +111,9 @@ enum MarkdownInlineHTML {
             return nil
         }
         guard let mimeType = imageMIMEType(for: fileURL) else { return nil }
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-              let size = attributes[.size] as? Int,
-              size <= maxEmbeddedImageBytes else {
+        guard let data = try? PreviewTextLoader.readRegularFile(fileURL, limit: maxEmbeddedImageBytes) else {
             return nil
         }
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
         return "data:\(mimeType);base64,\(data.base64EncodedString())"
     }
 
