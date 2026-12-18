@@ -5,6 +5,16 @@ import UniformTypeIdentifiers
 
 enum FileBrowserExternalActions {
     static let tfxClipboardOperationType = NSPasteboard.PasteboardType("org.spumoni.tfx.file-operation")
+    // A pasteboard marker is writable by any process. Only a cut recorded
+    // by this process for the same pasteboard generation can authorize a move.
+    private struct CutSnapshot {
+        let name: NSPasteboard.Name
+        let changeCount: Int
+        let urls: [URL]
+    }
+
+    private static var cutSnapshot: CutSnapshot?
+
 
     nonisolated static func isDirectory(_ url: URL) -> Bool {
         if let aliasTarget = resolvedAliasURL(for: url) {
@@ -244,8 +254,15 @@ enum FileBrowserExternalActions {
         pasteboard: NSPasteboard = .general
     ) {
         pasteboard.clearContents()
-        pasteboard.writeObjects(urls as [NSURL])
+        guard pasteboard.writeObjects(urls as [NSURL]) else {
+            cutSnapshot = nil
+            return
+        }
         pasteboard.setString(operation == .move ? "move" : "copy", forType: tfxClipboardOperationType)
+        cutSnapshot = operation == .move
+            ? CutSnapshot(name: pasteboard.name, changeCount: pasteboard.changeCount,
+                          urls: urls.map(\.standardizedFileURL))
+            : nil
     }
 
     /// After a move-paste completes, the pasteboard may still hold
@@ -257,13 +274,17 @@ enum FileBrowserExternalActions {
     /// `FileBrowserModel.validatedInternalClipboard`).
     static func clearPasteboardAfterMovePaste(
         of urls: [URL],
-        pasteboard: NSPasteboard = .general
+        pasteboard: NSPasteboard = .general,
+        expectedChangeCount: Int? = nil
     ) {
-        guard pasteboard.string(forType: tfxClipboardOperationType) == "move" else { return }
-        guard let current = fileClipboardFromPasteboard(pasteboard: pasteboard)?.urls else { return }
+        if let expectedChangeCount, pasteboard.changeCount != expectedChangeCount { return }
+        guard let clipboard = fileClipboardFromPasteboard(pasteboard: pasteboard),
+              clipboard.operation == .move else { return }
+        let current = clipboard.urls
         let currentPaths = Set(current.map { $0.standardizedFileURL.path })
         let movedPaths = Set(urls.map { $0.standardizedFileURL.path })
         guard currentPaths == movedPaths else { return }
+        cutSnapshot = nil
         pasteboard.clearContents()
     }
 
@@ -281,8 +302,12 @@ enum FileBrowserExternalActions {
             return nil
         }
 
-        let operationString = pasteboard.string(forType: tfxClipboardOperationType)
-        let operation: FileClipboard.Operation = operationString == "move" ? .move : defaultOperation
+        let trustedCut = cutSnapshot.map {
+            $0.name == pasteboard.name &&
+            $0.changeCount == pasteboard.changeCount &&
+            $0.urls == objects.map(\.standardizedFileURL)
+        } ?? false
+        let operation: FileClipboard.Operation = trustedCut ? .move : defaultOperation
         return FileClipboard(urls: objects, operation: operation)
     }
 }

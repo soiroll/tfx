@@ -104,11 +104,12 @@ extension FileBrowserModel {
             guard let plan = try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: targetDirectory) else { return }
 
             let kind: FileOperationProgressViewModel.Kind = (clipboard.operation == .copy) ? .copying : .moving
+            let pasteboardGeneration = NSPasteboard.general.changeCount
             runFileOperation(kind: kind, requests: plan.requests) { [weak self] added, removed in
                 guard let self else { return }
-                if plan.shouldClearClipboard {
+                if plan.shouldClearClipboard, NSPasteboard.general.changeCount == pasteboardGeneration {
                     self.setInternalClipboard(nil)
-                    FileBrowserExternalActions.clearPasteboardAfterMovePaste(of: clipboard.urls)
+                    FileBrowserExternalActions.clearPasteboardAfterMovePaste(of: clipboard.urls, expectedChangeCount: pasteboardGeneration)
                 }
                 for directory in plan.affectedDirectories {
                     self.refreshFolderChildren(directory)

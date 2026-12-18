@@ -43,6 +43,21 @@ struct ClipboardStalenessTests {
     }
 
     @Test
+    func externalMoveMarkerCannotAuthorizeMove() throws {
+        let pasteboard = Self.makePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("data")
+        try Data().write(to: file)
+        FileBrowserExternalActions.writeFileURLsToPasteboard([file], operation: .move, pasteboard: pasteboard)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([file as NSURL])
+        pasteboard.setString("move", forType: FileBrowserExternalActions.tfxClipboardOperationType)
+        #expect(FileBrowserExternalActions.fileClipboardFromPasteboard(pasteboard: pasteboard)?.operation == .copy)
+    }
+
+    @Test
     func clearAfterMovePasteClearsMatchingMovePayload() throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

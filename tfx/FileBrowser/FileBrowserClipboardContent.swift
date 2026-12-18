@@ -29,6 +29,19 @@ enum ClipboardContentSource {
 }
 
 enum FileBrowserClipboardContent {
+    private static let maxPayloadBytes = 50 * 1024 * 1024
+    private static let maxImagePixels = 25_000_000
+
+    private static func boundedData(_ pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Data? {
+        guard let data = pasteboard.data(forType: type), data.count <= maxPayloadBytes else { return nil }
+        return data
+    }
+
+    private static func boundedText(_ pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> String? {
+        guard let text = pasteboard.string(forType: type), text.utf8.count <= maxPayloadBytes else { return nil }
+        return text
+    }
+
     /// Sources in priority order — earliest match wins for the
     /// default Cmd+V paste.
     ///
@@ -49,7 +62,7 @@ enum FileBrowserClipboardContent {
             sources.append(.tsv(tsvText))
         }
 
-        if let rtfData = pasteboard.data(forType: .rtf) {
+        if let rtfData = boundedData(pasteboard, type: .rtf) {
             sources.append(.rtf(rtfData))
         }
 
@@ -61,7 +74,7 @@ enum FileBrowserClipboardContent {
             sources.append(.image(imageData))
         }
 
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+        if let text = boundedText(pasteboard, type: .string), !text.isEmpty {
             sources.append(.plainText(text))
         }
 
@@ -69,7 +82,12 @@ enum FileBrowserClipboardContent {
     }
 
     static func defaultSource(from pasteboard: NSPasteboard = .general) -> ClipboardContentSource? {
-        detectAll(from: pasteboard).first
+        if let data = csvData(from: pasteboard) { return .csv(data) }
+        if let text = tsvText(from: pasteboard) { return .tsv(text) }
+        if let data = boundedData(pasteboard, type: .rtf) { return .rtf(data) }
+        if let url = nonFileURL(from: pasteboard) { return .url(url) }
+        if let image = imagePNGData(from: pasteboard) { return .image(image) }
+        return plainTextSource(from: pasteboard)
     }
 
     /// Force the plain-text representation. Used by
@@ -78,7 +96,7 @@ enum FileBrowserClipboardContent {
     /// trying to flatten the markup — the user can fall back to
     /// regular Cmd+V if they want the `.rtf`/`.html` file.
     static func plainTextSource(from pasteboard: NSPasteboard = .general) -> ClipboardContentSource? {
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+        if let text = boundedText(pasteboard, type: .string), !text.isEmpty {
             return .plainText(text)
         }
         return nil
@@ -98,19 +116,19 @@ enum FileBrowserClipboardContent {
 
         switch source {
         case .image(let data):
-            try data.write(to: destination, options: .atomic)
+            try data.write(to: destination, options: .withoutOverwriting)
         case .csv(let data):
-            try data.write(to: destination, options: .atomic)
+            try data.write(to: destination, options: .withoutOverwriting)
         case .tsv(let text):
             let csv = csvFromTSV(text)
-            try Data(csv.utf8).write(to: destination, options: .atomic)
+            try Data(csv.utf8).write(to: destination, options: .withoutOverwriting)
         case .url(let url):
             let body = urlShortcutBody(for: url)
-            try Data(body.utf8).write(to: destination, options: .atomic)
+            try Data(body.utf8).write(to: destination, options: .withoutOverwriting)
         case .rtf(let data):
-            try data.write(to: destination, options: .atomic)
+            try data.write(to: destination, options: .withoutOverwriting)
         case .plainText(let text):
-            try Data(text.utf8).write(to: destination, options: .atomic)
+            try Data(text.utf8).write(to: destination, options: .withoutOverwriting)
         }
 
         return destination
@@ -126,21 +144,30 @@ enum FileBrowserClipboardContent {
     /// (scanners and PDF viewers commonly use CF_DIB / CF_DIBV5
     /// equivalents like TIFF on macOS).
     private static func imagePNGData(from pasteboard: NSPasteboard) -> Data? {
-        if let png = pasteboard.data(forType: .png) {
+        if let png = boundedData(pasteboard, type: .png), let source = CGImageSourceCreateWithData(png as CFData, nil), isBoundedImage(source) {
             return png
         }
-        if let tiff = pasteboard.data(forType: .tiff), let png = pngData(from: tiff) {
+        if let tiff = boundedData(pasteboard, type: .tiff), let png = pngData(from: tiff) {
             return png
         }
-        if let pdf = pasteboard.data(forType: .pdf), let png = pngData(from: pdf) {
+        if let pdf = boundedData(pasteboard, type: .pdf), let png = pngData(from: pdf) {
             return png
         }
         return nil
     }
 
+    private static func isBoundedImage(_ source: CGImageSource) -> Bool {
+        guard CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= maxImagePixels / height else { return false }
+        return true
+    }
+
     private static func pngData(from sourceData: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(sourceData as CFData, nil),
-              CGImageSourceGetCount(source) > 0 else { return nil }
+              isBoundedImage(source) else { return nil }
         let buffer = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             buffer,
@@ -150,7 +177,7 @@ enum FileBrowserClipboardContent {
         ) else { return nil }
         CGImageDestinationAddImageFromSource(destination, source, 0, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
-        return buffer as Data
+        return buffer.length <= maxPayloadBytes ? buffer as Data : nil
     }
 
     private static func csvData(from pasteboard: NSPasteboard) -> Data? {
@@ -160,7 +187,7 @@ enum FileBrowserClipboardContent {
             .init("com.microsoft.csv"),
         ]
         for type in csvTypes {
-            if let data = pasteboard.data(forType: type), !data.isEmpty {
+            if let data = boundedData(pasteboard, type: type), !data.isEmpty {
                 return data
             }
         }
@@ -179,11 +206,11 @@ enum FileBrowserClipboardContent {
             .init("public.tab-separated-values-text"),
         ]
         for type in tsvTypes {
-            if let text = pasteboard.string(forType: type), !text.isEmpty {
+            if let text = boundedText(pasteboard, type: type), !text.isEmpty {
                 return text
             }
         }
-        if let text = pasteboard.string(forType: .string), looksTabSeparated(text) {
+        if let text = boundedText(pasteboard, type: .string), looksTabSeparated(text) {
             return text
         }
         return nil
@@ -206,7 +233,9 @@ enum FileBrowserClipboardContent {
             .urlReadingFileURLsOnly: false,
         ]
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
-           let url = urls.first(where: { !$0.isFileURL && $0.scheme != nil }) {
+           let url = urls.first(where: { !$0.isFileURL &&
+               $0.absoluteString.utf8.count <= maxPayloadBytes &&
+               ["http", "https", "ftp", "ftps", "sftp", "ssh", "mailto"].contains($0.scheme?.lowercased() ?? "") }) {
             return url
         }
 
@@ -218,7 +247,7 @@ enum FileBrowserClipboardContent {
         // one well-formed URL with a recognized network scheme,
         // treat it as a URL paste so the user lands on `.url`
         // instead of `.txt`.
-        guard let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let raw = boundedText(pasteboard, type: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
               !raw.contains(where: { $0.isWhitespace || $0.isNewline }),
               let url = URL(string: raw),
