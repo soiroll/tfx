@@ -4,7 +4,7 @@ import SwiftUI
 struct HorizontalSplitDragHandle: View {
     let onStarted: () -> Void
     let onChanged: (Double) -> Void
-    let onEnded: () -> Void
+    let onEnded: (Double) -> Void
 
     @State private var isDragging = false
     @Environment(\.theme) private var theme
@@ -12,11 +12,11 @@ struct HorizontalSplitDragHandle: View {
     var body: some View {
         Rectangle()
             .fill(isDragging ? theme.splitHandleActive : theme.splitHandleIdle)
-            .frame(height: isDragging ? 3 : 1)
+            .frame(height: 1)
             .contentShape(Rectangle().inset(by: -4))
             .cursor(.resizeUpDown)
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged { value in
                         if !isDragging {
                             isDragging = true
@@ -24,9 +24,9 @@ struct HorizontalSplitDragHandle: View {
                         }
                         onChanged(Double(value.translation.height))
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
                         isDragging = false
-                        onEnded()
+                        onEnded(Double(value.translation.height))
                     }
             )
     }

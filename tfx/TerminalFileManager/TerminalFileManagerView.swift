@@ -219,6 +219,7 @@ struct TerminalFileManagerView: View {
                 onPaneDirectoryChange(.right)
             }
             .onChange(of: isTerminalPaneVisible) { _, isVisible in
+                terminalDragStartHeight = nil
                 terminalDisplayHeight = nil
                 onTerminalPaneVisibilityChange(isVisible: isVisible)
             }
@@ -488,20 +489,21 @@ struct TerminalFileManagerView: View {
     private func terminalArea(totalHeight: CGFloat, terminalHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             HorizontalSplitDragHandle {
-                terminalDragStartHeight = terminalPaneHeight
+                terminalDragStartHeight = Double(terminalHeight)
             } onChanged: { translation in
-                let baseHeight = terminalDragStartHeight ?? terminalPaneHeight
-                let newHeight = clamp(
-                    baseHeight - translation,
-                    min: Double(TerminalFileManagerLayout.minimumTerminalPaneHeight),
-                    max: max(
-                        Double(TerminalFileManagerLayout.minimumTerminalPaneHeight),
-                        Double(totalHeight - TerminalFileManagerLayout.minimumMainAreaHeight)
-                    )
+                guard let baseHeight = terminalDragStartHeight else { return }
+                terminalDisplayHeight = resolvedTerminalHeight(
+                    totalHeight: totalHeight,
+                    proposedHeight: baseHeight - translation
                 )
-                terminalPaneHeight = newHeight
-                terminalDisplayHeight = newHeight
-            } onEnded: {
+            } onEnded: { translation in
+                guard let baseHeight = terminalDragStartHeight else { return }
+                let resolvedHeight = resolvedTerminalHeight(
+                    totalHeight: totalHeight,
+                    proposedHeight: baseHeight - translation
+                )
+                terminalDisplayHeight = resolvedHeight
+                terminalPaneHeight = resolvedHeight
                 terminalDragStartHeight = nil
             }
 
@@ -516,6 +518,16 @@ struct TerminalFileManagerView: View {
             )
             .frame(height: terminalHeight)
         }
+    }
+
+    private func resolvedTerminalHeight(totalHeight: CGFloat, proposedHeight: Double) -> Double {
+        let layout = PaneLayoutResolver.verticalPanes(
+            totalHeight: totalHeight,
+            dividerHeight: TerminalFileManagerLayout.dividerWidth,
+            isTerminalVisible: true,
+            displayedTerminalHeight: proposedHeight
+        )
+        return Double(layout.terminalHeight)
     }
 
     private func updateTerminalDisplayHeight(from oldTotalHeight: CGFloat, to newTotalHeight: CGFloat) {
