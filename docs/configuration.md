@@ -236,10 +236,14 @@ tokens keep the built-in tfx base color.
 #### Git Status
 
 Automatic Git status is disabled until you trust the repository using the
-file-pane status line or context menu. Trust is stored for the canonical work
-tree and its Git metadata, and changes to the Git directory or configuration
-require fresh approval. Use the repository context menu to revoke trust, or
-revoke all repositories from the app menu. Automatic status uses local Git
+file-pane status line or context menu. Choose **Trust for This Launch** for
+the current tfx process, or **Trust Across Launches** to save approval in macOS
+user preferences, independently of the repository and `config.toml`.
+Both options apply to the canonical work tree and its Git metadata fingerprint.
+Changes to that fingerprint require fresh approval. Disable Git status and
+revoke trust from the status line or context menu, or revoke all repositories
+from the app menu. Approvals saved by earlier versions require fresh approval.
+Automatic status uses local Git
 configuration without includes, skips global/system configuration and skips
 submodule status checks. User-invoked Git commands continue to use Git normally.
 
