@@ -421,12 +421,13 @@ struct XtermTerminalWebView: NSViewRepresentable {
             // Keep at most one outstanding WebKit evaluation.
             webView.callAsyncJavaScript(
                 "return await new Promise(resolve => window.tfxWrite(data, () => resolve(true)));",
-                arguments: ["data": batch], in: nil, contentWorld: .page
-            ) { [weak self] _ in
-                guard let self else { return }
-                self.displayWriteInFlight = false
-                self.flushDisplayOutput()
-            }
+                arguments: ["data": batch], in: nil, in: .page,
+                completionHandler: { [weak self] _ in
+                    guard let self else { return }
+                    self.displayWriteInFlight = false
+                    self.flushDisplayOutput()
+                }
+            )
         }
 
         private func syncCurrentOutput() {
