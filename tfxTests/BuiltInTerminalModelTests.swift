@@ -103,6 +103,29 @@ struct BuiltInTerminalModelTests {
     }
 
     @Test
+    func largeCursorMovesKeepScrollbackBoundedWithinOneOutputBatch() {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        let movement = String(repeating: "\u{1B}[10000B", count: 20_000)
+        model.reportStartupError("\r" + movement + "\u{1B}[1;1Hfirst retained")
+
+        let rows = model.transcript.components(separatedBy: "\n")
+        #expect(rows.count == 5_000)
+        #expect(rows.first == "first retained")
+        #expect(model.displayTranscript.hasPrefix("first retained\n▌"))
+    }
+
+    @Test
+    func backlogMarkerCancelsIncompleteEscapeSequences() {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        for sequence in ["\u{1B}]", "\u{1B}[", "\u{1B}"] {
+            model.reportStartupError(sequence + "\u{18}\r\n[Terminal output discarded]\r\n")
+            #expect(model.transcript.contains("[Terminal output discarded]"))
+            model.reportStartupError("\u{1B}[2J")
+            #expect(model.transcript == "\n")
+        }
+    }
+
+    @Test
     func submitCommandStreamsPTYOutput() async throws {
         let model = BuiltInTerminalModel(
             currentDirectory: URL(fileURLWithPath: "/tmp"),

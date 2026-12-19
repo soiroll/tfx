@@ -55,7 +55,7 @@ nonisolated private final class TerminalEventMailbox: @unchecked Sendable {
         exited = false
         scheduled = false
         lock.unlock()
-        deliver(batch + (dropped ? "\r\n[Terminal output discarded: display backlog full]\r\n" : ""), error, didExit)
+        deliver(batch + (dropped ? "\u{18}\r\n[Terminal output discarded: display backlog full]\r\n" : ""), error, didExit)
     }
 }
 
@@ -549,6 +549,7 @@ private struct TerminalOutputDecoder {
     /// produces output — `yes` or a long build log would push
     /// memory (and every subsequent render) without bound.
     private static let maxLines = 5_000
+    private static let blankScrollback = Array(repeating: [UnicodeScalar](), count: maxLines)
 
     /// Hard cap on a single line's width. xterm.js wraps at the
     /// pane width anyway, so past this point extra scalars only
@@ -572,7 +573,6 @@ private struct TerminalOutputDecoder {
         for scalar in rawOutput.unicodeScalars {
             append(scalar)
         }
-        trimExcessLines()
     }
 
     func renderedText() -> String {
@@ -581,10 +581,8 @@ private struct TerminalOutputDecoder {
             .joined(separator: "\n")
     }
 
-    private mutating func trimExcessLines() {
-        let excess = lines.count - firstVisibleRow - Self.maxLines
-        guard excess > 0 else { return }
-        let nextFirstRow = firstVisibleRow + excess
+    private mutating func discardRows(before nextFirstRow: Int) {
+        guard nextFirstRow > firstVisibleRow else { return }
         // Release discarded row contents immediately. Shift live rows only
         // after a full scrollback's worth of slots has been discarded.
         for row in firstVisibleRow..<nextFirstRow {
@@ -613,6 +611,13 @@ private struct TerminalOutputDecoder {
     }
 
     private mutating func append(_ scalar: UnicodeScalar) {
+        // CAN and SUB cancel a partially received escape sequence.
+        // A display-backlog marker starts with CAN for this reason.
+        if scalar.value == 0x18 || scalar.value == 0x1A {
+            state = .normal
+            csiBuffer = ""
+            return
+        }
         switch state {
         case .normal:
             appendPrintable(scalar)
@@ -777,8 +782,19 @@ private struct TerminalOutputDecoder {
     }
 
     private mutating func ensureCursorPosition() {
-        while cursorRow >= lines.count {
-            lines.append([])
+        if cursorRow >= lines.count {
+            let nextFirstRow = max(firstVisibleRow, cursorRow - Self.maxLines + 1)
+            if nextFirstRow >= lines.count {
+                // A single large jump scrolls all existing rows out of view.
+                // Reuse an empty scrollback without allocating skipped rows.
+                lines = Self.blankScrollback
+                firstVisibleRow = 0
+                cursorRow = Self.maxLines - 1
+            } else {
+                // Drop rows before appending, even within a large output batch.
+                discardRows(before: nextFirstRow)
+                lines.append(contentsOf: repeatElement([], count: cursorRow - lines.count + 1))
+            }
         }
         cursorColumn = min(cursorColumn, Self.maxLineScalars)
         let shortfall = cursorColumn - lines[cursorRow].count

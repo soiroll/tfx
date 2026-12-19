@@ -413,7 +413,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         private func flushDisplayOutput() {
             guard !displayWriteInFlight, let webView,
                   !pendingDisplayOutput.isEmpty || discardedDisplayOutput else { return }
-            let batch = pendingDisplayOutput + (discardedDisplayOutput ? "\r\n[Terminal output discarded: display backlog full]\r\n" : "")
+            let batch = pendingDisplayOutput + (discardedDisplayOutput ? "\u{18}\r\n[Terminal output discarded: display backlog full]\r\n" : "")
             pendingDisplayOutput = ""
             discardedDisplayOutput = false
             displayWriteInFlight = true
