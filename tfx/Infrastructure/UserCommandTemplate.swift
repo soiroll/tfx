@@ -81,7 +81,13 @@ enum UserCommandTemplate {
                 body.append(character)
                 let escaped = characters[index + 1]
                 body.append(escaped)
-                if escaped != "\n" { wordPrefix.append(escaped) }
+                if escaped == "\n" {
+                    // Shells remove a line continuation before tokenization.
+                    // It can join otherwise separate expansion operators.
+                    hasUnsupportedSyntax = true
+                } else {
+                    wordPrefix.append(escaped)
+                }
                 index += 2
                 continue
             }
@@ -95,6 +101,9 @@ enum UserCommandTemplate {
                 case "(":
                     contexts.append(.parentheses)
                     hasComplexPrefix = true
+                    if index + 2 < characters.count, characters[index + 2] == "(" {
+                        hasUnsupportedSyntax = true
+                    }
                 default: contexts.append(.ansiQuote)
                 }
                 body.append(character)
@@ -138,6 +147,7 @@ enum UserCommandTemplate {
             case "(":
                 contexts.append(.parentheses)
                 hasComplexPrefix = true
+                if nextIs("(") { hasUnsupportedSyntax = true }
             case ")" where context == .parentheses: contexts.removeLast()
             case ")": hasComplexPrefix = true
             case "[" where nextIs("["): hasComplexPrefix = true
@@ -185,7 +195,7 @@ enum UserCommandExecutionError: LocalizedError {
         case .ambiguousToken(let token):
             return String(localized: "Use \(token) as a bare shell argument or variable assignment. Quoted, escaped, embedded, and complex shell contexts for template tokens are unsupported.")
         case .invalidTemplate:
-            return String(localized: "This command template contains unsupported shell syntax. Do not combine template tokens with here-documents, backticks, or legacy arithmetic expansion.")
+            return String(localized: "This command template contains unsupported shell syntax. Do not combine template tokens with here-documents, backticks, arithmetic expressions, or line continuations.")
         }
     }
 }

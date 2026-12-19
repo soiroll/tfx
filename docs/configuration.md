@@ -583,7 +583,9 @@ To combine a token with other text, assign it first and quote the shell variable
 for example `scripts={scripts}; "$scripts/tool.sh"`. Quoted, escaped, embedded,
 and nested token forms are rejected. Place token assignments before command
 substitutions and other complex shell constructs. Commands using tokens cannot
-contain here-documents or backticks. Environment references such as `"$NAME"` or
+contain here-documents, backticks, shell arithmetic expressions, or backslash line
+continuations. Treat path-derived values as data throughout the approved script,
+including when passing them to builtins or other programs. Environment references such as `"$NAME"` or
 `"${NAME}"` are expanded by the shell at runtime.
 
 Every new or changed command requires approval when first invoked from a menu or
