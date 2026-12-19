@@ -12,14 +12,9 @@ enum MarkdownInlineHTML {
 
     /// One budget per rendered document, shared by headings, tables and paragraphs.
     final class ImageBudget {
-        let allowsExternalImages: Bool
         var remainingBytes = MarkdownInlineHTML.maxEmbeddedImageBytes
         var remainingPixels = 25_000_000
         var remainingImages = 128
-
-        init(allowsExternalImages: Bool = false) {
-            self.allowsExternalImages = allowsExternalImages
-        }
 
         func embed(_ data: Data) -> String? {
             guard remainingImages > 0, data.count <= remainingBytes,
@@ -145,19 +140,12 @@ enum MarkdownInlineHTML {
     /// or nil when the path can't be resolved, isn't a recognized image
     /// type, exceeds `maxEmbeddedImageBytes`, or can't be read.
     private static func localImageDataURL(forRawURL rawURL: String, baseDirectory: URL?, budget: ImageBudget) -> String? {
-        guard let fileURL = resolveLocalImageURL(rawURL, baseDirectory: baseDirectory) else {
+        guard let baseDirectory,
+              let fileURL = resolveLocalImageURL(rawURL, baseDirectory: baseDirectory) else {
             return nil
         }
         guard budget.remainingImages > 0, budget.remainingBytes > 0 else { return nil }
-        let data: Data?
-        if budget.allowsExternalImages {
-            data = try? PreviewTextLoader.readRegularFile(fileURL, limit: budget.remainingBytes)
-        } else if let baseDirectory {
-            data = readContainedImage(fileURL, in: baseDirectory, limit: budget.remainingBytes)
-        } else {
-            data = nil
-        }
-        guard let data else { return nil }
+        guard let data = readContainedImage(fileURL, in: baseDirectory, limit: budget.remainingBytes) else { return nil }
         return budget.embed(data)
     }
 
@@ -324,7 +312,7 @@ enum MarkdownInlineHTML {
     /// The pattern matches the same `![alt](url)` syntax the renderer
     /// rewrites, so it also catches the inner image of a linked-image
     /// badge `[![alt](imgURL)](linkURL)`.
-    nonisolated static func containsExternalImageReference(in markdown: String, baseDirectory: URL? = nil) -> Bool {
+    nonisolated static func containsExternalImageReference(in markdown: String) -> Bool {
         guard let regex = externalImagePattern else { return false }
         let nsMarkdown = markdown as NSString
         guard markdown.utf8.count <= 4 * 1024 * 1024 else { return false }
@@ -335,16 +323,6 @@ enum MarkdownInlineHTML {
         for match in matches {
             let raw = nsMarkdown.substring(with: match.range(at: 1))
             if isExternalImageURL(raw) { return true }
-            if let baseDirectory, !raw.lowercased().hasPrefix("data:") {
-                let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                let decoded = path.removingPercentEncoding ?? path
-                if decoded.hasPrefix("/") || decoded.hasPrefix("~") || decoded.lowercased().hasPrefix("file:") || decoded.split(separator: "/").contains("..") {
-                    return true
-                }
-                let root = baseDirectory.resolvingSymlinksInPath().standardizedFileURL.path
-                let candidate = baseDirectory.appendingPathComponent(decoded).resolvingSymlinksInPath().standardizedFileURL.path
-                if !candidate.hasPrefix(root == "/" ? "/" : root + "/") { return true }
-            }
         }
         return false
     }

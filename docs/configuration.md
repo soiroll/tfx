@@ -516,7 +516,7 @@ External Markdown image modes:
 
 | Mode | Behavior |
 | --- | --- |
-| `button` | Load local raster images inside the document directory within a size budget. Require the load-images button for remote or out-of-directory images. |
+| `button` | Load local raster images inside the document directory within a size budget. Require the load-images button for remote images. Local images outside the document directory are always blocked. |
 | `always` | Legacy value, now treated as `button`. |
 | `never` | Always block external images. |
 

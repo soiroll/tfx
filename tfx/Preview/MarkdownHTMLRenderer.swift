@@ -24,7 +24,7 @@ enum MarkdownHTMLRenderer {
         guard markdown.utf8.count <= 4 * 1024 * 1024 else {
             return MarkdownHTMLDocument.document(body: "<p>Document too large for rendered preview. Use source view.</p>", allowsExternalImages: false)
         }
-        let budget = MarkdownInlineHTML.ImageBudget(allowsExternalImages: allowsExternalImages)
+        let budget = MarkdownInlineHTML.ImageBudget()
         guard let body = markdownToHTML(markdown, baseDirectory: baseDirectory, budget: budget, cancellation: cancellation) else { return nil }
         guard !cancellation.isCancelled else { return nil }
 
