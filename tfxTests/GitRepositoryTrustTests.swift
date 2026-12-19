@@ -147,41 +147,6 @@ struct GitRepositoryTrustTests {
     }
 
     @Test
-    func statusTogglePersistsIndependentlyOfTrustAndPreventsLaunch() throws {
-        let root = try fixtureDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let git = try createMetadata(in: root)
-        let repository = try #require(GitRepositoryIdentity.discover(near: root))
-        let suite = "tfx-git-trust-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let trust = GitRepositoryTrustStore(defaults: defaults)
-        #expect(trust.approve(repository, duration: .persistent))
-        #expect(trust.isStatusEnabled(for: repository))
-        trust.setStatusEnabled(false, for: repository)
-        #expect(trust.isTrusted(repository))
-        #expect(!GitRepositoryTrustStore(defaults: defaults).isStatusEnabled(for: repository))
-        let marker = root.appendingPathComponent("executed")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/touch")
-        process.arguments = [marker.path]
-        #expect(try !trust.launch(process, for: repository))
-        #expect(!FileManager.default.fileExists(atPath: marker.path))
-        trust.setStatusEnabled(true, for: repository)
-        #expect(trust.isTrusted(repository))
-        #expect(try trust.launch(process, for: repository))
-        process.waitUntilExit()
-        #expect(FileManager.default.fileExists(atPath: marker.path))
-        trust.setStatusEnabled(false, for: repository)
-        try Data("[core]\n\tbare = false\n".utf8).write(to: git.appendingPathComponent("config"))
-        let changed = try #require(GitRepositoryIdentity.discover(near: root))
-        #expect(!trust.isTrusted(changed))
-        #expect(!trust.isStatusEnabled(for: changed))
-        trust.setStatusEnabled(true, for: changed)
-        #expect(!trust.isTrusted(changed))
-    }
-
-    @Test
     func legacyPersistentApprovalsAreDiscarded() throws {
         let root = try fixtureDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

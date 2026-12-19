@@ -176,7 +176,6 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
     private let lock = NSLock()
     private let key = "trustedGitRepositories.v2"
     private let legacyKey = "trustedGitRepositories.v1"
-    private let disabledStatusKey = "disabledGitStatusRepositories.v1"
     private var sessionApprovals: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
@@ -190,28 +189,6 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return isTrustedLocked(repository)
-    }
-
-    func isStatusEnabled(for repository: GitRepositoryIdentity) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isStatusEnabledLocked(for: repository)
-    }
-
-    private func isStatusEnabledLocked(for repository: GitRepositoryIdentity) -> Bool {
-        !(defaults.stringArray(forKey: disabledStatusKey) ?? []).contains(repository.root.path)
-    }
-
-    func setStatusEnabled(_ enabled: Bool, for repository: GitRepositoryIdentity) {
-        lock.lock()
-        defer { lock.unlock() }
-        var disabled = Set(defaults.stringArray(forKey: disabledStatusKey) ?? [])
-        if enabled {
-            disabled.remove(repository.root.path)
-        } else {
-            disabled.insert(repository.root.path)
-        }
-        defaults.set(disabled.sorted(), forKey: disabledStatusKey)
     }
 
     private func isTrustedLocked(_ repository: GitRepositoryIdentity) -> Bool {
@@ -244,8 +221,7 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
             revokeLocked(root: repository.root)
             return false
         }
-        guard isTrustedLocked(current), current == repository,
-              isStatusEnabledLocked(for: current) else { return false }
+        guard isTrustedLocked(current), current == repository else { return false }
         try process.run()
         return true
     }

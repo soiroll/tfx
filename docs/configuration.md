@@ -243,12 +243,8 @@ Persistent approvals use the `trustedGitRepositories.v2` key in the app's
 standard preferences domain (`org.spumoni.tfx`), stored at
 `~/Library/Preferences/org.spumoni.tfx.plist`.
 Both options apply to the canonical work tree and its Git metadata fingerprint.
-Changes to that fingerprint require fresh approval. Use the status line or
-context menu to show or hide Git status for the current repository. This
-preference persists across launches and hiding status stops automatic Git
-status reads while preserving approval. Revoke trust explicitly from the
-context menu, or revoke all repositories from the app menu. Approvals saved
-by earlier versions require fresh approval.
+Changes to that fingerprint require fresh approval. Revoke trust from the status line or context menu, or revoke all repositories
+from the app menu. Approvals saved by earlier versions require fresh approval.
 Automatic status uses local Git
 configuration without includes, skips global/system configuration and skips
 submodule status checks. User-invoked Git commands continue to use Git normally.
