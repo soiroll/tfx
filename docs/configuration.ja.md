@@ -68,7 +68,7 @@ layout = "single"
 
 [shortcuts]
 reload = "cmd+r"
-openTerminal = "cmd+t"
+openTerminal = "cmd+shift+t"
 togglePreview = "cmd+p"
 toggleSplit = "cmd+backslash"
 swapPanes = "cmd+shift+x"
@@ -77,7 +77,7 @@ toggleHidden = "cmd+shift+."
 goBack = "cmd+["
 goForward = "cmd+]"
 goUp = "cmd+up"
-newTab = "cmd+shift+t"
+newTab = "cmd+t"
 closeTab = "cmd+w"
 previousTab = "cmd+shift+["
 nextTab = "cmd+shift+]"
@@ -339,7 +339,7 @@ copyPath = "cmd+option+c"
 | キー | デフォルト | 動作 |
 | --- | --- | --- |
 | `reload` | `cmd+r` | アクティブなファイルペインを再読み込みします。 |
-| `openTerminal` | `cmd+t` | アクティブフォルダで設定済みターミナルアプリを開きます。 |
+| `openTerminal` | `cmd+shift+t` | アクティブフォルダで設定済みターミナルアプリを開きます。 |
 | `togglePreview` | `cmd+p` | プレビューペインの表示 / 非表示を切り替えます。 |
 | `toggleSplit` | `cmd+backslash` | スプリット表示の表示 / 非表示を切り替えます。 |
 | `swapPanes` | `cmd+shift+x` | 左右ペインを入れ替えます。 |
@@ -362,7 +362,7 @@ copyPath = "cmd+option+c"
 | `selectAll` | `cmd+a` | 表示中の項目をすべて選択します。 |
 | `revealInFinder` | `cmd+option+r` | 選択項目を Finder で表示します。 |
 | `copyPath` | `cmd+option+c` | 選択項目のパスをコピーします。未選択時は現在フォルダのパスをコピーします。 |
-| `newTab` | `cmd+shift+t` | アクティブペインの現在フォルダで新規タブを開きます。 |
+| `newTab` | `cmd+t` | アクティブペインの現在フォルダで新規タブを開きます。 |
 | `closeTab` | `cmd+w` | アクティブタブを閉じます。ペイン内の最後のタブは閉じません。 |
 | `previousTab` | `cmd+shift+[` | アクティブペインの前のタブを選択します。 |
 | `nextTab` | `cmd+shift+]` | アクティブペインの次のタブを選択します。 |

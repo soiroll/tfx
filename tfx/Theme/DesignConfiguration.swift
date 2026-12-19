@@ -370,7 +370,7 @@ enum DesignConfigurationLoader {
 
     [shortcuts]
     reload = "cmd+r"
-    openTerminal = "cmd+t"
+    openTerminal = "cmd+shift+t"
     togglePreview = "cmd+p"
     toggleSplit = "cmd+backslash"
     swapPanes = "cmd+shift+x"
@@ -379,7 +379,7 @@ enum DesignConfigurationLoader {
     goBack = "cmd+["
     goForward = "cmd+]"
     goUp = "cmd+up"
-    newTab = "cmd+shift+t"
+    newTab = "cmd+t"
     closeTab = "cmd+w"
     previousTab = "cmd+shift+["
     nextTab = "cmd+shift+]"

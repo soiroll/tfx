@@ -227,7 +227,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 enum Shortcuts {
     static let defaults: [ShortcutAction: ShortcutInfo] = [
         .reload: ShortcutInfo(key: "r", modifiers: .command),
-        .openTerminal: ShortcutInfo(key: "t", modifiers: .command),
+        .openTerminal: ShortcutInfo(key: "t", modifiers: [.command, .shift]),
         .togglePreview: ShortcutInfo(key: "p", modifiers: .command),
         .quickPreview: ShortcutInfo(key: " ", modifiers: []),
         .toggleSplit: ShortcutInfo(key: "\\", modifiers: .command),
@@ -252,7 +252,7 @@ enum Shortcuts {
         .selectAll: ShortcutInfo(key: "a", modifiers: .command),
         .revealInFinder: ShortcutInfo(key: "r", modifiers: [.command, .option]),
         .copyPath: ShortcutInfo(key: "c", modifiers: [.command, .option]),
-        .newTab: ShortcutInfo(key: "t", modifiers: [.command, .shift]),
+        .newTab: ShortcutInfo(key: "t", modifiers: .command),
         .closeTab: ShortcutInfo(key: "w", modifiers: .command),
         .previousTab: ShortcutInfo(key: "[", modifiers: [.command, .shift]),
         .nextTab: ShortcutInfo(key: "]", modifiers: [.command, .shift]),

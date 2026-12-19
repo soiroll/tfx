@@ -78,7 +78,7 @@ layout = "single"
 
 [shortcuts]
 reload = "cmd+r"
-openTerminal = "cmd+t"
+openTerminal = "cmd+shift+t"
 togglePreview = "cmd+p"
 toggleSplit = "cmd+backslash"
 swapPanes = "cmd+shift+x"
@@ -87,7 +87,7 @@ toggleHidden = "cmd+shift+."
 goBack = "cmd+["
 goForward = "cmd+]"
 goUp = "cmd+up"
-newTab = "cmd+shift+t"
+newTab = "cmd+t"
 closeTab = "cmd+w"
 previousTab = "cmd+shift+["
 nextTab = "cmd+shift+]"
@@ -368,7 +368,7 @@ Supported action keys:
 | Key | Default | Action |
 | --- | --- | --- |
 | `reload` | `cmd+r` | Reload the active file pane. |
-| `openTerminal` | `cmd+t` | Open the configured terminal app at the active folder. |
+| `openTerminal` | `cmd+shift+t` | Open the configured terminal app at the active folder. |
 | `togglePreview` | `cmd+p` | Show or hide the preview pane. |
 | `toggleSplit` | `cmd+backslash` | Show or hide split view. |
 | `swapPanes` | `cmd+shift+x` | Swap the left and right panes. |
@@ -391,7 +391,7 @@ Supported action keys:
 | `selectAll` | `cmd+a` | Select all visible items. |
 | `revealInFinder` | `cmd+option+r` | Reveal the selected items in Finder. |
 | `copyPath` | `cmd+option+c` | Copy the selected item path, or the current folder path when no item is selected. |
-| `newTab` | `cmd+shift+t` | Open a new tab in the active pane at the current folder. |
+| `newTab` | `cmd+t` | Open a new tab in the active pane at the current folder. |
 | `closeTab` | `cmd+w` | Close the active tab. The last tab in a pane stays open. |
 | `previousTab` | `cmd+shift+[` | Select the previous tab in the active pane. |
 | `nextTab` | `cmd+shift+]` | Select the next tab in the active pane. |
