@@ -444,38 +444,66 @@ enum UserCommandConfigurationError: LocalizedError {
 
 @MainActor
 final class UserCommandApprovalStore {
+    enum ApprovalDuration {
+        case session
+        case persistent
+    }
+
     static let shared = UserCommandApprovalStore()
     private let defaults: UserDefaults
     private let key = "approvedUserCommands.v1"
+    private var sessionApprovals: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
     func isApproved(_ command: UserCommand, shellPath: String) -> Bool {
-        approvals[command.name] == fingerprint(command, shellPath: shellPath)
+        let current = fingerprint(command, shellPath: shellPath)
+        let persistent = approvals[command.name]
+        let session = sessionApprovals[command.name]
+        guard persistent == nil || persistent == current,
+              session == nil || session == current else {
+            var updated = approvals
+            updated.removeValue(forKey: command.name)
+            defaults.set(updated, forKey: key)
+            sessionApprovals.removeValue(forKey: command.name)
+            return false
+        }
+        return persistent != nil || session != nil
     }
 
-    func approve(_ command: UserCommand, shellPath: String) {
+    func approve(_ command: UserCommand, shellPath: String, duration: ApprovalDuration) {
         var updated = approvals
-        updated[command.name] = fingerprint(command, shellPath: shellPath)
+        updated.removeValue(forKey: command.name)
+        sessionApprovals.removeValue(forKey: command.name)
+        let current = fingerprint(command, shellPath: shellPath)
+        switch duration {
+        case .session:
+            sessionApprovals[command.name] = current
+        case .persistent:
+            updated[command.name] = current
+        }
         defaults.set(updated, forKey: key)
     }
 
     func retainApprovals(for commands: [UserCommand]) {
         let existing = approvals
         var retained: [String: String] = [:]
+        var retainedSession: [String: String] = [:]
         for command in commands {
-            guard let shellPath = try? UserCommandRunner.shellPath(for: command),
-                  let approval = existing[command.name],
-                  approval == fingerprint(command, shellPath: shellPath) else { continue }
-            retained[command.name] = approval
+            guard let shellPath = try? UserCommandRunner.shellPath(for: command) else { continue }
+            let current = fingerprint(command, shellPath: shellPath)
+            if existing[command.name] == current { retained[command.name] = current }
+            if sessionApprovals[command.name] == current { retainedSession[command.name] = current }
         }
         if retained != existing { defaults.set(retained, forKey: key) }
+        sessionApprovals = retainedSession
     }
 
     func revokeAll() {
         defaults.removeObject(forKey: key)
+        sessionApprovals.removeAll()
     }
 
     private var approvals: [String: String] {
@@ -527,8 +555,8 @@ enum UserCommandRunner {
             let shellPath = invocation.executableURL.path
             let approvals = approvalStore ?? .shared
             if !approvals.isApproved(command, shellPath: shellPath) {
-                guard requestApproval(command, shellPath: shellPath) else { return false }
-                approvals.approve(command, shellPath: shellPath)
+                guard let duration = requestApproval(command, shellPath: shellPath) else { return false }
+                approvals.approve(command, shellPath: shellPath, duration: duration)
             }
             if command.run.contains("{scripts}") {
                 _ = try UserCommandConfigurationLoader.scriptsDirectory()
@@ -563,11 +591,12 @@ enum UserCommandRunner {
     }
 
     @MainActor
-    private static func requestApproval(_ command: UserCommand, shellPath: String) -> Bool {
+    private static func requestApproval(_ command: UserCommand, shellPath: String) -> UserCommandApprovalStore.ApprovalDuration? {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Approve user command?")
         alert.informativeText = String(localized: "\(command.name) will run with your account's permissions using \(shellPath). Review the configured command before allowing it to run from menus or shortcuts.")
+        alert.informativeText += "\n\n" + String(localized: "Both approval options expire if the command configuration changes or you revoke approval.")
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .bezelBorder
@@ -585,8 +614,13 @@ enum UserCommandRunner {
         scrollView.documentView = textView
         alert.accessoryView = scrollView
         alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.addButton(withTitle: String(localized: "Approve and Run"))
-        return alert.runModal() == .alertSecondButtonReturn
+        alert.addButton(withTitle: String(localized: "Approve for This Launch"))
+        alert.addButton(withTitle: String(localized: "Approve Across Launches"))
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .session
+        case .alertThirdButtonReturn: return .persistent
+        default: return nil
+        }
     }
 
     @MainActor

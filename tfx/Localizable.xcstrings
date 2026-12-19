@@ -234,6 +234,57 @@
         }
       }
     },
+    "Approve for This Launch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve for This Launch"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回の起動中のみ"
+          }
+        }
+      }
+    },
+    "Approve Across Launches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve Across Launches"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再起動後も保持（永続）"
+          }
+        }
+      }
+    },
+    "Both approval options expire if the command configuration changes or you revoke approval." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both approval options expire if the command configuration changes or you revoke approval."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どちらの承認も、コマンドの設定が変更された場合や明示的に承認を解除した場合に失効します。"
+          }
+        }
+      }
+    },
     "Both approval options expire if Git metadata changes or you revoke trust." : {
       "extractionState" : "manual",
       "localizations" : {

@@ -591,8 +591,11 @@ contain here-documents or backticks. Environment references such as `"$NAME"` or
 `"${NAME}"` are expanded by the shell at runtime.
 
 Every new or changed command requires approval when first invoked from a menu or
-shortcut. Approval includes the effective shell and all command settings. You can
-revoke approvals from the app menu. Approved scripts run with your account's
+shortcut. Choose **Approve for This Launch** or **Approve Across Launches**.
+Persistent approvals are stored in macOS app preferences (`approvedUserCommands.v1`
+in the `org.spumoni.tfx` domain). Both durations expire when the fingerprint of
+the effective shell or command settings changes, or when you revoke approvals
+from the app menu. Approved scripts run with your account's
 permissions. Use `--` where the command supports it to terminate option parsing,
 and handle filenames as data in your script.
 

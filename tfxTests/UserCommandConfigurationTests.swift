@@ -251,17 +251,46 @@ struct UserCommandConfigurationTests {
         let approvals = UserCommandApprovalStore(defaults: defaults)
         var command = UserCommand(name: "Example", run: "echo hello", shell: "/bin/sh")
         #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
-        approvals.approve(command, shellPath: "/bin/sh")
+        approvals.approve(command, shellPath: "/bin/sh", duration: .persistent)
         #expect(UserCommandApprovalStore(defaults: defaults).isApproved(command, shellPath: "/bin/sh"))
         #expect(!approvals.isApproved(command, shellPath: "/bin/zsh"))
+        #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
+        approvals.approve(command, shellPath: "/bin/sh", duration: .persistent)
         command.run = "echo changed"
         #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
         approvals.retainApprovals(for: [command])
         command.run = "echo hello"
         #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
-        approvals.approve(command, shellPath: "/bin/sh")
+        approvals.approve(command, shellPath: "/bin/sh", duration: .persistent)
         approvals.revokeAll()
         #expect(!approvals.isApproved(command, shellPath: "/bin/sh"))
+    }
+
+    @Test
+    @MainActor
+    func sessionCommandApprovalExpiresAndIsRevokedOnConfigurationChanges() throws {
+        let suiteName = "tfx-command-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let approvals = UserCommandApprovalStore(defaults: defaults)
+        let original = UserCommand(name: "Example", run: "echo hello", shell: "/bin/sh")
+        var changed = original
+        changed.run = "echo changed"
+
+        approvals.approve(original, shellPath: "/bin/sh", duration: .persistent)
+        approvals.approve(original, shellPath: "/bin/sh", duration: .session)
+        #expect(approvals.isApproved(original, shellPath: "/bin/sh"))
+        #expect(!UserCommandApprovalStore(defaults: defaults).isApproved(original, shellPath: "/bin/sh"))
+        approvals.retainApprovals(for: [original])
+        #expect(approvals.isApproved(original, shellPath: "/bin/sh"))
+        approvals.retainApprovals(for: [changed])
+        #expect(!approvals.isApproved(original, shellPath: "/bin/sh"))
+        approvals.approve(original, shellPath: "/bin/sh", duration: .session)
+        #expect(!approvals.isApproved(changed, shellPath: "/bin/sh"))
+        #expect(!approvals.isApproved(original, shellPath: "/bin/sh"))
+        approvals.approve(original, shellPath: "/bin/sh", duration: .session)
+        approvals.revokeAll()
+        #expect(!approvals.isApproved(original, shellPath: "/bin/sh"))
     }
 
     @Test
@@ -289,7 +318,7 @@ struct UserCommandConfigurationTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let approvals = UserCommandApprovalStore(defaults: defaults)
-        approvals.approve(command, shellPath: try UserCommandRunner.shellPath(for: command))
+        approvals.approve(command, shellPath: try UserCommandRunner.shellPath(for: command), duration: .persistent)
         let terminalModel = BuiltInTerminalModel(currentDirectory: directory, shellPath: "/bin/sh")
         UserCommandRunner.execute(
             command,
