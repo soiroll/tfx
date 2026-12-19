@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Darwin
 
 /// Cancellation handle for an in-flight Git status read. Mirrors the
 /// pattern used by `DirectoryLoadCancellation`: callers flip
@@ -308,33 +309,76 @@ enum GitStatusReader {
             return nil
         }
 
-        // Watchdog: a git that never returns (repository on a dead
-        // NFS/SMB mount, broken fsmonitor hook) would otherwise
-        // pin this worker thread forever — and each navigation
-        // spawns a fresh worker, so hung mounts leak threads until
-        // the GCD pool (~64) is exhausted and every background
-        // task in the app stalls. SIGTERM first, SIGKILL if git
-        // ignores it.
-        let timeout: TimeInterval = 30
-        let watchdog = DispatchWorkItem {
-            guard process.isRunning else { return }
-            process.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                if process.isRunning {
-                    kill(process.processIdentifier, SIGKILL)
+        // The complete status is discarded on timeout, cancellation or overflow.
+        // A configured helper can inherit stdout and keep the pipe open even
+        // after Git exits, so neither reading nor waiting may block indefinitely.
+        let deadline = DispatchTime.now() + .seconds(30)
+        defer {
+            try? stdoutPipe.fileHandleForReading.close()
+            if process.isRunning {
+                process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                    if process.isRunning {
+                        kill(process.processIdentifier, SIGKILL)
+                    }
                 }
             }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-
-        // Drain stdout while the process runs to avoid deadlocking
-        // on the pipe buffer for large status output.
-        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        watchdog.cancel()
-
-        guard process.terminationStatus == 0 else { return nil }
+        guard let data = readStatusOutput(from: stdoutPipe.fileHandleForReading,
+                                          deadline: deadline, cancellation: cancellation) else { return nil }
+        // EOF alone does not guarantee that Git has exited. Check the same
+        // deadline while waiting for its exit status.
+        while process.isRunning {
+            guard cancellation?.isCancelled != true, DispatchTime.now() < deadline else { return nil }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        guard cancellation?.isCancelled != true, DispatchTime.now() < deadline,
+              process.terminationStatus == 0 else { return nil }
         return data
+    }
+
+    /// Limit both the raw porcelain stream and its NUL-delimited records before
+    /// creating strings, token arrays or dictionary entries in the parser.
+    /// The descriptor belongs to the caller and must be a pipe's read endpoint.
+    nonisolated static func readStatusOutput(
+        from handle: FileHandle, deadline: DispatchTime,
+        cancellation: GitStatusCancellation?, maxBytes: Int = 8 * 1024 * 1024,
+        maxRecords: Int = 50_000
+    ) -> Data? {
+        let fd = handle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
+
+        var data = Data()
+        var recordCount = 0
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        while cancellation?.isCancelled != true {
+            let now = DispatchTime.now()
+            guard now < deadline else { return nil }
+            let remaining = deadline.uptimeNanoseconds - now.uptimeNanoseconds
+            // Poll in short intervals even when a writer is idle so cancellation
+            // and deadline checks do not depend on the writer closing stdout.
+            let result = poll(&descriptor, 1, Int32(min(50, remaining / 1_000_000 + 1)))
+            if result == 0 || (result < 0 && errno == EINTR) { continue }
+            guard result > 0, descriptor.revents & Int16(POLLIN | POLLHUP) != 0 else { return nil }
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count == 0 {
+                guard cancellation?.isCancelled != true, DispatchTime.now() < deadline,
+                      data.isEmpty || data.last == 0 else { return nil }
+                return data
+            }
+            if count < 0 {
+                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                return nil
+            }
+            guard count <= maxBytes - data.count else { return nil }
+            let bytes = buffer.prefix(count)
+            recordCount += bytes.reduce(0) { $0 + ($1 == 0 ? 1 : 0) }
+            guard recordCount <= maxRecords else { return nil }
+            data.append(contentsOf: bytes)
+        }
+        return nil
     }
 }
 

@@ -164,6 +164,56 @@ struct GitRepositoryTrustTests {
         #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
     }
 
+    @Test
+    func statusOutputIsBoundedByBytesAndRecords() throws {
+        let output = Data("? first\0? second\0".utf8)
+        func read(maxBytes: Int, maxRecords: Int) throws -> Data? {
+            let pipe = Pipe()
+            defer { try? pipe.fileHandleForReading.close() }
+            try pipe.fileHandleForWriting.write(contentsOf: output)
+            try pipe.fileHandleForWriting.close()
+            return GitStatusReader.readStatusOutput(from: pipe.fileHandleForReading,
+                                                    deadline: .now() + .seconds(2), cancellation: nil,
+                                                    maxBytes: maxBytes, maxRecords: maxRecords)
+        }
+        #expect(try read(maxBytes: output.count, maxRecords: 2) == output)
+        #expect(try read(maxBytes: output.count - 1, maxRecords: 2) == nil)
+        #expect(try read(maxBytes: output.count, maxRecords: 1) == nil)
+    }
+
+    @Test
+    func statusOutputReturnsAtDeadlineWithWriterStillOpen() throws {
+        // An open writer models an inherited descriptor that outlives Git.
+        let pipe = Pipe()
+        defer {
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
+        }
+        try pipe.fileHandleForWriting.write(contentsOf: Data("? first\0".utf8))
+        let output = GitStatusReader.readStatusOutput(from: pipe.fileHandleForReading,
+                                                      deadline: .now() + .milliseconds(100), cancellation: nil)
+        #expect(output == nil)
+    }
+
+    @Test
+    func statusOutputCanBeCancelledWithWriterStillOpen() {
+        let pipe = Pipe()
+        defer {
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
+        }
+        let cancellation = GitStatusCancellation()
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) {
+            cancellation.cancel()
+        }
+        let deadline = DispatchTime.now() + .seconds(3)
+        let output = GitStatusReader.readStatusOutput(from: pipe.fileHandleForReading,
+                                                      deadline: deadline, cancellation: cancellation)
+        #expect(output == nil)
+        #expect(cancellation.isCancelled)
+        #expect(DispatchTime.now() < deadline)
+    }
+
     private func fixtureDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("tfx-git-test-\(UUID().uuidString)", isDirectory: true)
