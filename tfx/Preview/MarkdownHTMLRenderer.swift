@@ -2,6 +2,8 @@
 import Foundation
 
 enum MarkdownHTMLRenderer {
+    nonisolated static let maxDocumentBytes = 4 * 1024 * 1024
+
     private enum TableAlignment {
         case leading
         case center
@@ -21,7 +23,7 @@ enum MarkdownHTMLRenderer {
     ) -> String? {
         guard !cancellation.isCancelled else { return nil }
         // HTML rendering may expand text greatly; raw source remains available.
-        guard markdown.utf8.count <= 4 * 1024 * 1024 else {
+        guard markdown.utf8.count <= maxDocumentBytes else {
             return MarkdownHTMLDocument.document(body: "<p>Document too large for rendered preview. Use source view.</p>", allowsExternalImages: false)
         }
         let budget = MarkdownInlineHTML.ImageBudget()

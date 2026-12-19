@@ -315,7 +315,7 @@ enum MarkdownInlineHTML {
     nonisolated static func containsExternalImageReference(in markdown: String) -> Bool {
         guard let regex = externalImagePattern else { return false }
         let nsMarkdown = markdown as NSString
-        guard markdown.utf8.count <= 4 * 1024 * 1024 else { return false }
+        guard markdown.utf8.count <= MarkdownHTMLRenderer.maxDocumentBytes else { return false }
         let matches = regex.matches(
             in: markdown,
             range: NSRange(location: 0, length: nsMarkdown.length)

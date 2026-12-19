@@ -99,20 +99,18 @@ struct PreviewPane: View {
         .onChange(of: previewConfigurationStore.configuration) {
             resetPrimaryPreviewAfterViewUpdate()
         }
-        .task(id: externalImageDetectionKey) {
+        .task(id: markdownURLs) {
             await detectExternalImages()
         }
     }
 
-    /// Markdown files in the current selection, in display order.
+    /// Rendered Markdown files for which external image consent can matter.
     private var markdownURLs: [URL] {
-        urls.filter { PreviewKindCache.shared.kind(for: $0) == .markdown }
-    }
-
-    /// Re-run external-image detection whenever the set of markdown
-    /// files being previewed changes.
-    private var externalImageDetectionKey: String {
-        markdownURLs.map { $0.standardizedFileURL.path }.joined(separator: "\n")
+        guard previewConfigurationStore.configuration.markdownExternalImages != .never else { return [] }
+        return urls.filter {
+            PreviewKindCache.shared.kind(for: $0) == .markdown &&
+            !shouldShowRawSource(for: $0) && !isForcedTextOrNoPreview(for: $0)
+        }
     }
 
     /// Read each previewed markdown file off the main thread and record
@@ -127,7 +125,8 @@ struct PreviewPane: View {
         var found: Set<URL> = []
         for url in targets {
             let hasExternalImage = await Task.detached(priority: .utility) { () -> Bool in
-                guard case let .success(markdown) = PreviewTextLoader.load(at: url) else { return false }
+                guard let data = try? PreviewTextLoader.readRegularFile(url, limit: MarkdownHTMLRenderer.maxDocumentBytes) else { return false }
+                let markdown = String(decoding: data, as: UTF8.self)
                 return MarkdownInlineHTML.containsExternalImageReference(in: markdown)
             }.value
             if Task.isCancelled { return }
