@@ -54,7 +54,7 @@ enum GitStatusReader {
         let directory = scope ?? root
         guard let repository = GitRepositoryIdentity.discover(near: directory),
               repository.root.path == root.standardizedFileURL.resolvingSymlinksInPath().path,
-              trustStore.isTrusted(repository) else { return nil }
+              trustStore.isTrusted(repository), trustStore.isStatusEnabled(for: repository) else { return nil }
         var arguments = ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal", "--ignored=no", "--ignore-submodules=all"]
         let canonicalScope = directory.standardizedFileURL.resolvingSymlinksInPath()
         if canonicalScope.path != repository.root.path {
@@ -64,7 +64,8 @@ enum GitStatusReader {
                                     cancellation: cancellation, trustStore: trustStore) else { return nil }
         guard cancellation?.isCancelled != true,
               let current = GitRepositoryIdentity.discover(near: directory),
-              trustStore.isTrusted(current), current == repository else { return nil }
+              trustStore.isTrusted(current), current == repository,
+              trustStore.isStatusEnabled(for: current) else { return nil }
         return parsePorcelainV2(data: data, root: repository.root,
                                 lookupDirectory: directory.standardizedFileURL,
                                 canonicalLookupDirectory: canonicalScope)

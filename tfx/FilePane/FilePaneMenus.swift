@@ -304,6 +304,9 @@ private struct GitRepositoryTrustMenuItem: View {
     @ViewBuilder
     var body: some View {
         if model.gitRepositoryIdentity != nil {
+            Button(model.isGitStatusEnabled ? "Hide Git Status" : "Show Git Status") {
+                model.toggleGitStatus()
+            }
             Button(model.isGitRepositoryTrusted ? "Revoke Git Repository Trust" : "Trust Git Repository…") {
                 model.changeGitRepositoryTrust()
             }

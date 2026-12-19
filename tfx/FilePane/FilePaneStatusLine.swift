@@ -37,9 +37,19 @@ struct FilePaneStatusLine: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
-            if model.isGitRepositoryTrusted {
+            if model.gitRepositoryIdentity != nil && !model.isGitStatusEnabled {
                 Button {
-                    model.changeGitRepositoryTrust()
+                    model.toggleGitStatus()
+                } label: {
+                    Label("Git Status Off", systemImage: "eye.slash")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help("Show Git Status")
+                .layoutPriority(1)
+            } else if model.isGitRepositoryTrusted {
+                Button {
+                    model.toggleGitStatus()
                 } label: {
                     if let gitStatus = model.gitRepositoryStatus {
                         Label(gitStatus.branchDisplayText, systemImage: "lock.open")
@@ -50,8 +60,8 @@ struct FilePaneStatusLine: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .buttonStyle(.plain)
-                .help("Disable Git Status and Revoke Trust")
-                .accessibilityLabel("Disable Git Status and Revoke Trust")
+                .help("Hide Git Status")
+                .accessibilityLabel("Hide Git Status")
                 .layoutPriority(1)
             } else if model.gitRepositoryIdentity != nil && !model.isGitRepositoryTrusted {
                 Button {

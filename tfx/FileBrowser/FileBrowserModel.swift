@@ -112,6 +112,7 @@ final class FileBrowserModel: ObservableObject {
     @Published var gitRepositoryStatus: GitRepositoryStatus?
     @Published var gitRepositoryIdentity: GitRepositoryIdentity?
     @Published var isGitRepositoryTrusted = false
+    @Published var isGitStatusEnabled = true
     @Published var inlineNameEdit: InlineNameEdit?
     /// Live progress reporters for long-running file operations
     /// (paste / drop). While non-empty the file pane shows an

@@ -14,6 +14,7 @@ extension FileBrowserModel {
             gitStatusCancellation?.cancel()
             gitRepositoryIdentity = nil
             isGitRepositoryTrusted = false
+            isGitStatusEnabled = true
             gitRepositoryStatus = nil
         }
         // Throttle with a trailing run: `reload()` calls this on
@@ -58,25 +59,29 @@ extension FileBrowserModel {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let repository = GitRepositoryIdentity.discover(near: directory)
             let trusted = repository.map { GitRepositoryTrustStore.shared.isTrusted($0) } ?? false
+            let enabled = repository.map { GitRepositoryTrustStore.shared.isStatusEnabled(for: $0) } ?? true
             DispatchQueue.main.async { [weak self] in
                 guard let self, !cancellation.isCancelled,
                       self.currentDirectory.standardizedFileURL == directory else { return }
                 self.gitRepositoryIdentity = repository
                 self.isGitRepositoryTrusted = trusted
-                if !trusted { self.gitRepositoryStatus = nil }
+                self.isGitStatusEnabled = enabled
+                if !trusted || !enabled { self.gitRepositoryStatus = nil }
             }
 
-            guard let repository, trusted, !cancellation.isCancelled else { return }
+            guard let repository, trusted, enabled, !cancellation.isCancelled else { return }
             let status = GitStatusReader.readStatus(root: repository.root, scope: directory, cancellation: cancellation)
             guard !cancellation.isCancelled else { return }
             let latest = GitRepositoryIdentity.discover(near: directory)
             let stillTrusted = latest.map { GitRepositoryTrustStore.shared.isTrusted($0) } ?? false
+            let stillEnabled = latest.map { GitRepositoryTrustStore.shared.isStatusEnabled(for: $0) } ?? true
             DispatchQueue.main.async { [weak self] in
                 guard let self, !cancellation.isCancelled,
                       self.currentDirectory.standardizedFileURL == directory else { return }
                 self.gitRepositoryIdentity = latest
                 self.isGitRepositoryTrusted = stillTrusted
-                self.gitRepositoryStatus = stillTrusted && latest == repository ? status : nil
+                self.isGitStatusEnabled = stillEnabled
+                self.gitRepositoryStatus = stillTrusted && stillEnabled && latest == repository ? status : nil
             }
         }
     }
@@ -127,6 +132,14 @@ extension FileBrowserModel {
         if !store.approve(repository, duration: duration) {
             show(GitTrustError.metadataChanged)
         }
+        NotificationCenter.default.post(name: .gitRepositoryTrustDidChange, object: nil)
+    }
+
+    func toggleGitStatus() {
+        guard let repository = gitRepositoryIdentity,
+              gitDiscoveryDirectory == currentDirectory.standardizedFileURL else { return }
+        let store = GitRepositoryTrustStore.shared
+        store.setStatusEnabled(!store.isStatusEnabled(for: repository), for: repository)
         NotificationCenter.default.post(name: .gitRepositoryTrustDidChange, object: nil)
     }
 
