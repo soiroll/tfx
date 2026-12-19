@@ -215,6 +215,55 @@ struct BuiltInTerminalModelTests {
     }
 
     @Test
+    func oversizedInputIsRejectedWithoutRecordingCD() {
+        let initialDirectory = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL
+        let model = BuiltInTerminalModel(currentDirectory: initialDirectory, shellPath: "/bin/sh")
+        defer { model.close() }
+
+        model.sendTerminalInput("cd /tmp\r" + String(repeating: "x", count: 1024 * 1024))
+
+        #expect(model.inputError?.contains("rejected") == true)
+        #expect(model.currentDirectory == initialDirectory)
+    }
+
+    @Test
+    func bufferedInputPreservesOrderAcrossPartialWrites() async throws {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"), shellPath: "/bin/sh")
+        defer { model.close() }
+        model.sendText("stty -icanon -echo; printf '\n%s\n' 'ready_'terminal; head -c 65536 | tail -c 8; stty sane\n")
+        for _ in 0..<100 where !model.transcript.contains("\nready_terminal\n") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.transcript.contains("\nready_terminal\n"))
+
+        model.sendTerminalInput(String(repeating: "a", count: 32768))
+        model.sendTerminalInput(String(repeating: "b", count: 32760) + "tail_END")
+        for _ in 0..<100 where !model.transcript.contains("tail_END") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(model.transcript.contains("tail_END"))
+        #expect(model.inputError == nil)
+    }
+
+    @Test
+    func closingAndReopeningDoesNotDeliverOldSessionExit() async throws {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"), shellPath: "/bin/sh")
+        defer { model.close() }
+        let initialRequestID = model.terminalExitRequestID
+        model.open()
+        model.close()
+        model.sendText("printf '%s%s' 'new_' 'session'\n")
+
+        for _ in 0..<100 where !model.transcript.contains("new_session") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.isRunning)
+        #expect(model.terminalExitRequestID == initialRequestID)
+        #expect(model.transcript.contains("new_session"))
+    }
+
+    @Test
     func closeAllowsFollowingDirectoryBeforeReopen() {
         let model = BuiltInTerminalModel(
             currentDirectory: URL(fileURLWithPath: NSHomeDirectory()),

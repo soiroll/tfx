@@ -62,6 +62,14 @@ struct BuiltInTerminalPane: View {
                     .foregroundStyle(theme.headerForeground)
 
                 Spacer(minLength: 8)
+                if let error = model.inputError {
+                    Text(error)
+                        .font(design.fonts.swiftUIFont(for: .caption))
+                        .foregroundStyle(theme.headerForeground)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .help(error)
+                }
                 if let status = model.pathDropStatus {
                     pathDropStatus(status)
                 }

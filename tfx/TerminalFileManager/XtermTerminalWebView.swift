@@ -199,8 +199,8 @@ struct XtermTerminalWebView: NSViewRepresentable {
               fitAndReport();
             });
           }
-          window.tfxWrite = function(data) {
-            term.write(data);
+          window.tfxWrite = function(data, callback) {
+            term.write(data, callback);
           };
           window.tfxFocus = function() {
             term.focus();
@@ -244,6 +244,9 @@ struct XtermTerminalWebView: NSViewRepresentable {
         private var isReady = false
         private var didAllowDocumentLoad = false
         private var appliedTheme: XtermTheme?
+        private var pendingDisplayOutput = ""
+        private var discardedDisplayOutput = false
+        private var displayWriteInFlight = false
 
         init(
             model: BuiltInTerminalModel,
@@ -399,7 +402,31 @@ struct XtermTerminalWebView: NSViewRepresentable {
         private func write(_ output: String) {
             // The model keeps a bounded replay buffer until the page is ready.
             guard isReady else { return }
-            evaluate("window.tfxWrite(\(Self.jsonString(output)));")
+            if !discardedDisplayOutput, pendingDisplayOutput.utf8.count + output.utf8.count <= 512 * 1024 {
+                pendingDisplayOutput += output
+            } else {
+                discardedDisplayOutput = true
+            }
+            flushDisplayOutput()
+        }
+
+        private func flushDisplayOutput() {
+            guard !displayWriteInFlight, let webView,
+                  !pendingDisplayOutput.isEmpty || discardedDisplayOutput else { return }
+            let batch = pendingDisplayOutput + (discardedDisplayOutput ? "\r\n[Terminal output discarded: display backlog full]\r\n" : "")
+            pendingDisplayOutput = ""
+            discardedDisplayOutput = false
+            displayWriteInFlight = true
+            // xterm invokes its callback only after parsing the write.
+            // Keep at most one outstanding WebKit evaluation.
+            webView.callAsyncJavaScript(
+                "return await new Promise(resolve => window.tfxWrite(data, () => resolve(true)));",
+                arguments: ["data": batch], in: nil, contentWorld: .page
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.displayWriteInFlight = false
+                self.flushDisplayOutput()
+            }
         }
 
         private func syncCurrentOutput() {
@@ -421,16 +448,6 @@ struct XtermTerminalWebView: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.webView?.evaluateJavaScript(script, completionHandler: nil)
             }
-        }
-
-        private static func jsonString(_ value: String) -> String {
-            guard let data = try? JSONSerialization.data(withJSONObject: [value]),
-                  let json = String(data: data, encoding: .utf8),
-                  json.count >= 2
-            else {
-                return "\"\""
-            }
-            return String(json.dropFirst().dropLast())
         }
     }
 }

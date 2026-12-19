@@ -12,6 +12,53 @@ nonisolated private final class WeakTerminalModelReference: @unchecked Sendable 
     }
 }
 
+/// Coalesces background shell events into one scheduled main-actor delivery.
+nonisolated private final class TerminalEventMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var output = ""
+    private var droppedOutput = false
+    private var inputError: String?
+    private var exited = false
+    private var scheduled = false
+    private let deliver: @MainActor @Sendable (String, String?, Bool) -> Void
+
+    init(deliver: @escaping @MainActor @Sendable (String, String?, Bool) -> Void) {
+        self.deliver = deliver
+    }
+
+    func offer(output chunk: String = "", inputError error: String? = nil, exited: Bool = false) {
+        lock.lock()
+        if output.utf8.count + chunk.utf8.count <= 256 * 1024, !droppedOutput {
+            output += chunk
+        } else {
+            droppedOutput = true
+        }
+        if let error { inputError = error }
+        self.exited = self.exited || exited
+        let shouldSchedule = !scheduled
+        scheduled = true
+        lock.unlock()
+        if shouldSchedule {
+            Task { @MainActor in self.drain() }
+        }
+    }
+
+    @MainActor private func drain() {
+        lock.lock()
+        let batch = output
+        let dropped = droppedOutput
+        let error = inputError
+        let didExit = exited
+        output = ""
+        droppedOutput = false
+        inputError = nil
+        exited = false
+        scheduled = false
+        lock.unlock()
+        deliver(batch + (dropped ? "\r\n[Terminal output discarded: display backlog full]\r\n" : ""), error, didExit)
+    }
+}
+
 @MainActor
 final class BuiltInTerminalModel: ObservableObject {
     enum Tab {
@@ -56,7 +103,10 @@ final class BuiltInTerminalModel: ObservableObject {
     private var outputDecoder = TerminalOutputDecoder()
     private var interactiveCommandBuffer = ""
     private var isIgnoringEscapeSequence = false
-    private var isClosingSessionExplicitly = false
+    private var sessionID: UUID?
+    private var interactiveCommandBytes = 0
+    private var interactiveCommandOverflowed = false
+    @Published private(set) var inputError: String?
 
     init(
         currentDirectory: URL = URL(fileURLWithPath: NSHomeDirectory()),
@@ -92,12 +142,10 @@ final class BuiltInTerminalModel: ObservableObject {
 
     func close() {
         let activeSession = session
-        if activeSession != nil {
-            isClosingSessionExplicitly = true
-        }
+        sessionID = nil
         session = nil
         isRunning = false
-        interactiveCommandBuffer = ""
+        resetInteractiveCommand()
         isIgnoringEscapeSequence = false
         activeSession?.terminate()
     }
@@ -138,8 +186,9 @@ final class BuiltInTerminalModel: ObservableObject {
         }
 
         startSessionIfNeeded()
-        updateCurrentDirectoryIfSimpleCD(command)
-        session?.write(command + "\n")
+        if writeInput(command + "\n") {
+            updateCurrentDirectoryIfSimpleCD(command)
+        }
     }
 
     func sendInterrupt() {
@@ -156,13 +205,13 @@ final class BuiltInTerminalModel: ObservableObject {
 
     func sendEndOfTransmission() {
         startSessionIfNeeded()
-        session?.write(Data([4]))
+        writeInput(Data([4]))
     }
 
     func sendText(_ text: String) {
         guard !text.isEmpty else { return }
         startSessionIfNeeded()
-        session?.write(text)
+        writeInput(text)
     }
 
     func sendTerminalInput(_ input: String) {
@@ -171,61 +220,81 @@ final class BuiltInTerminalModel: ObservableObject {
             pathDropStatus = nil
         }
         startSessionIfNeeded()
-        session?.write(input)
-        recordTerminalInput(input)
+        if writeInput(input) { recordTerminalInput(input) }
     }
 
     func sendReturn() {
         startSessionIfNeeded()
-        session?.write("\r")
+        writeInput("\r")
     }
 
     func sendBackspace() {
         startSessionIfNeeded()
-        session?.write(Data([0x7F]))
+        writeInput(Data([0x7F]))
     }
 
     func sendEscape() {
         startSessionIfNeeded()
-        session?.write(Data([0x1B]))
+        writeInput(Data([0x1B]))
     }
 
     func sendTab() {
         startSessionIfNeeded()
-        session?.write("\t")
+        writeInput("\t")
     }
 
     func sendDelete() {
         startSessionIfNeeded()
-        session?.write("\u{1B}[3~")
+        writeInput("\u{1B}[3~")
     }
 
     func sendArrowUp() {
         startSessionIfNeeded()
-        session?.write("\u{1B}[A")
+        writeInput("\u{1B}[A")
     }
 
     func sendArrowDown() {
         startSessionIfNeeded()
-        session?.write("\u{1B}[B")
+        writeInput("\u{1B}[B")
     }
 
     func sendArrowRight() {
         startSessionIfNeeded()
-        session?.write("\u{1B}[C")
+        writeInput("\u{1B}[C")
     }
 
     func sendArrowLeft() {
         startSessionIfNeeded()
-        session?.write("\u{1B}[D")
+        writeInput("\u{1B}[D")
     }
 
     private func sendControlCharacter(_ byte: UInt8) {
         startSessionIfNeeded()
-        session?.write(Data([byte]))
-        if let scalar = UnicodeScalar(UInt32(byte)) {
+        if writeInput(Data([byte])), let scalar = UnicodeScalar(UInt32(byte)) {
             recordTerminalInput(String(scalar))
         }
+    }
+
+    @discardableResult
+    private func writeInput(_ text: String) -> Bool {
+        guard text.utf8.count <= PTYTerminalSession.maxPendingInputBytes else {
+            inputError = "Terminal input rejected: exceeds 1 MiB."
+            return false
+        }
+        return writeInput(Data(text.utf8))
+    }
+
+    @discardableResult
+    private func writeInput(_ data: Data) -> Bool {
+        guard let session else {
+            inputError = "Terminal input rejected: shell unavailable."
+            return false
+        }
+        if let error = session.enqueueInput(data) {
+            inputError = error
+            return false
+        }
+        return true
     }
 
     /// A running foreground process and the shell's editing mode
@@ -270,37 +339,27 @@ final class BuiltInTerminalModel: ObservableObject {
         do {
             isRunning = true
             let modelReference = WeakTerminalModelReference(self)
+            let id = UUID()
+            sessionID = id
+            inputError = nil
+            let mailbox = TerminalEventMailbox { output, error, didExit in
+                guard let self = modelReference.value, self.sessionID == id else { return }
+                if !output.isEmpty { self.appendTerminalOutput(output) }
+                if let error { self.inputError = error }
+                if didExit {
+                    self.sessionID = nil
+                    self.session = nil
+                    self.isRunning = false
+                    self.resetTranscript()
+                    self.terminalExitRequestID = UUID()
+                }
+            }
             let terminalSession = try PTYTerminalSession(
                 shellPath: shellPath,
                 currentDirectory: currentDirectory,
-                onOutput: { output in
-                    Task { @MainActor in
-                        modelReference.value?.appendTerminalOutput(output)
-                    }
-                },
-                onExit: {
-                    Task { @MainActor in
-                        guard let self = modelReference.value else { return }
-                        self.session = nil
-                        self.isRunning = false
-                        if self.isClosingSessionExplicitly {
-                            self.isClosingSessionExplicitly = false
-                        } else {
-                            // Shell exited on its own (the user
-                            // typed `exit`, hit Ctrl-D, etc.).
-                            // Wipe the transcript here so that
-                            // when the user re-opens the pane,
-                            // `startSessionIfNeeded()` spawns a
-                            // fresh shell against a fresh
-                            // display — instead of looking like
-                            // the previous session was restored
-                            // (its bytes were still on screen
-                            // even though the PTY was gone).
-                            self.resetTranscript()
-                            self.terminalExitRequestID = UUID()
-                        }
-                    }
-                }
+                onOutput: { mailbox.offer(output: $0) },
+                onInputError: { mailbox.offer(inputError: $0) },
+                onExit: { mailbox.offer(exited: true) }
             )
             session = terminalSession
             terminalSession.start(hostEnvironment: AppOpenDirectoryForwarding.terminalEnvironment())
@@ -319,7 +378,7 @@ final class BuiltInTerminalModel: ObservableObject {
     private func resetTranscript() {
         rawTerminalTranscript = ""
         commandOutputTranscript = ""
-        interactiveCommandBuffer = ""
+        resetInteractiveCommand()
         isIgnoringEscapeSequence = false
         activeTab = .shell
         pathDropStatus = nil
@@ -397,6 +456,12 @@ final class BuiltInTerminalModel: ObservableObject {
         }
     }
 
+    private func resetInteractiveCommand() {
+        interactiveCommandBuffer = ""
+        interactiveCommandBytes = 0
+        interactiveCommandOverflowed = false
+    }
+
     private func recordTerminalInput(_ input: String) {
         for scalar in input.unicodeScalars {
             if isIgnoringEscapeSequence {
@@ -410,18 +475,24 @@ final class BuiltInTerminalModel: ObservableObject {
             case 0x1B:
                 isIgnoringEscapeSequence = true
             case 0x03, 0x15, 0x1A, 0x1C:
-                interactiveCommandBuffer = ""
+                resetInteractiveCommand()
             case 0x08, 0x7F:
                 if !interactiveCommandBuffer.isEmpty {
-                    interactiveCommandBuffer.removeLast()
+                    interactiveCommandBytes -= interactiveCommandBuffer.removeLast().utf8.count
                 }
             case 0x0A, 0x0D:
                 let command = interactiveCommandBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                interactiveCommandBuffer = ""
-                updateCurrentDirectoryIfSimpleCD(command)
+                if !interactiveCommandOverflowed { updateCurrentDirectoryIfSimpleCD(command) }
+                resetInteractiveCommand()
             default:
-                if scalar.value >= 0x20 {
-                    interactiveCommandBuffer.append(Character(scalar))
+                if scalar.value >= 0x20, !interactiveCommandOverflowed {
+                    let byteCount = scalar.utf8.count
+                    if interactiveCommandBytes + byteCount <= 64 * 1024 {
+                        interactiveCommandBuffer.unicodeScalars.append(scalar)
+                        interactiveCommandBytes += byteCount
+                    } else {
+                        interactiveCommandOverflowed = true
+                    }
                 }
             }
         }
@@ -722,12 +793,18 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
     private let currentDirectory: URL
     private let onOutput: @Sendable (String) -> Void
     private let onExit: @Sendable () -> Void
+    private let onInputError: @Sendable (String) -> Void
     private let lock = NSLock()
 
     private var masterFD: Int32 = -1
     private var childPID: pid_t = -1
     private var readSource: DispatchSourceRead?
     private var didExit = false
+    static let maxPendingInputBytes = 1024 * 1024
+    private var pendingInput = Data()
+    private var inputDrainScheduled = false
+    private var inputFailed = false
+    private let inputQueue = DispatchQueue(label: "tfx.terminal.input", qos: .userInitiated)
     /// Trailing bytes of an incomplete UTF-8 sequence from the
     /// previous read, carried over so multibyte characters
     /// (Japanese output, emoji) split across the 4096-byte read
@@ -739,12 +816,14 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         shellPath: String,
         currentDirectory: URL,
         onOutput: @escaping @Sendable (String) -> Void,
+        onInputError: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable () -> Void
     ) throws {
         self.shellPath = shellPath
         self.currentDirectory = currentDirectory
         self.onOutput = onOutput
         self.onExit = onExit
+        self.onInputError = onInputError
     }
 
     func start(hostEnvironment: [String: String]) {
@@ -795,7 +874,13 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         childPID = pid
         lock.unlock()
 
-        _ = fcntl(masterFD, F_SETFL, fcntl(masterFD, F_GETFL) | O_NONBLOCK)
+        let flags = fcntl(master, F_GETFL)
+        guard flags >= 0, fcntl(master, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+            let message = String(cString: strerror(errno))
+            onOutput("Failed to configure terminal: \(message)\n")
+            terminate()
+            return
+        }
         startReading()
     }
 
@@ -820,13 +905,16 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         lock.lock()
         let fd = masterFD
         let shellPID = childPID
-        lock.unlock()
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else {
+            lock.unlock()
+            return nil
+        }
 
         // Prefer the foreground process group leader so commands
         // like `(cd /tmp && bash)` reflect the inner shell's cwd
         // rather than the outer login shell's.
         let pgid = tcgetpgrp(fd)
+        lock.unlock()
         let targetPID = pgid > 0 ? pid_t(pgid) : shellPID
         guard targetPID > 0 else { return nil }
 
@@ -1017,29 +1105,63 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         _exit(127)
     }
 
-    func write(_ string: String) {
-        write(Data(string.utf8))
+    /// Accept whole inputs in arrival order. Only a bounded amount of
+    /// nonblocking kernel I/O runs at a time, away from the main actor.
+    func enqueueInput(_ data: Data) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !didExit, !inputFailed, masterFD >= 0 else {
+            return "Terminal input rejected: shell unavailable."
+        }
+        guard data.count <= Self.maxPendingInputBytes - pendingInput.count else {
+            return "Terminal input rejected: pending input limit reached (1 MiB)."
+        }
+        pendingInput.append(data)
+        if !inputDrainScheduled {
+            inputDrainScheduled = true
+            inputQueue.async { [weak self] in self?.drainInput() }
+        }
+        return nil
     }
 
-    func write(_ data: Data) {
+    private func drainInput() {
         lock.lock()
-        let fd = masterFD
-        lock.unlock()
-        guard fd >= 0 else { return }
+        guard !didExit, masterFD >= 0, !pendingInput.isEmpty else {
+            inputDrainScheduled = false
+            lock.unlock()
+            return
+        }
 
-        data.withUnsafeBytes { rawBuffer in
-            guard let baseAddress = rawBuffer.baseAddress else { return }
-            var written = 0
-            while written < rawBuffer.count {
-                let result = Darwin.write(fd, baseAddress.advanced(by: written), rawBuffer.count - written)
-                if result > 0 {
-                    written += result
-                } else if errno == EINTR {
-                    continue
-                } else {
-                    break
-                }
-            }
+        let result = pendingInput.withUnsafeBytes { buffer in
+            Darwin.write(masterFD, buffer.baseAddress!, min(buffer.count, 16 * 1024))
+        }
+        let error = errno
+        if result > 0 {
+            pendingInput.removeSubrange(pendingInput.startIndex..<pendingInput.index(pendingInput.startIndex, offsetBy: result))
+            if pendingInput.isEmpty { pendingInput = Data() }
+        } else if result == 0 || (error != EAGAIN && error != EWOULDBLOCK && error != EINTR) {
+            let discarded = pendingInput.count
+            pendingInput = Data()
+            inputFailed = true
+            inputDrainScheduled = false
+            let reason = result == 0 ? "zero-byte write" : String(cString: strerror(error))
+            onInputError("Terminal input failed: \(discarded) unwritten bytes discarded (\(reason)).")
+            lock.unlock()
+            return
+        }
+
+        if pendingInput.isEmpty {
+            inputDrainScheduled = false
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        // The PTY may be full while the foreground process isn't reading.
+        // One retry is outstanding at most; avoid a busy EAGAIN loop.
+        if result < 0 && error != EINTR {
+            inputQueue.asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in self?.drainInput() }
+        } else {
+            inputQueue.async { [weak self] in self?.drainInput() }
         }
     }
 
@@ -1050,7 +1172,7 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         lock.lock()
         let fd = masterFD
         let pid = childPID
-        lock.unlock()
+        defer { lock.unlock() }
         guard fd >= 0 else { return }
 
         var size = winsize(ws_row: safeRows, ws_col: safeColumns, ws_xpixel: 0, ws_ypixel: 0)
@@ -1063,10 +1185,10 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
     func terminate() {
         lock.lock()
         let pid = childPID
-        lock.unlock()
         if pid > 0 {
             kill(pid, SIGHUP)
         }
+        lock.unlock()
         finish()
     }
 
@@ -1075,29 +1197,24 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
         source.setEventHandler { [weak self] in
             self?.readAvailableBytes()
         }
-        source.setCancelHandler { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            let fd = self.masterFD
-            self.masterFD = -1
-            self.lock.unlock()
-            if fd >= 0 {
-                close(fd)
-            }
-        }
+        let fd = masterFD
+        source.setCancelHandler { _ = close(fd) }
         readSource = source
         source.resume()
     }
 
     private func readAvailableBytes() {
-        lock.lock()
-        let fd = masterFD
-        lock.unlock()
-        guard fd >= 0 else { return }
-
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while true {
-            let count = Darwin.read(fd, &buffer, buffer.count)
+        // Yield to other source events under a continuous output flood.
+        for _ in 0..<64 {
+            lock.lock()
+            guard !didExit, masterFD >= 0 else {
+                lock.unlock()
+                return
+            }
+            let count = Darwin.read(masterFD, &buffer, buffer.count)
+            let error = errno
+            lock.unlock()
             if count > 0 {
                 var bytes = pendingUTF8Bytes
                 bytes.append(contentsOf: buffer.prefix(count))
@@ -1110,9 +1227,9 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
             } else if count == 0 {
                 finish()
                 return
-            } else if errno == EAGAIN || errno == EWOULDBLOCK {
+            } else if error == EAGAIN || error == EWOULDBLOCK {
                 return
-            } else if errno == EINTR {
+            } else if error == EINTR {
                 continue
             } else {
                 finish()
@@ -1163,15 +1280,24 @@ nonisolated private final class PTYTerminalSession: @unchecked Sendable {
             return
         }
         didExit = true
-        lock.unlock()
-
-        readSource?.cancel()
+        let discarded = pendingInput.count
+        pendingInput = Data()
+        let fd = masterFD
+        masterFD = -1
+        let source = readSource
         readSource = nil
-
-        lock.lock()
         let pid = childPID
         childPID = -1
         lock.unlock()
+
+        if let source {
+            source.cancel()
+        } else if fd >= 0 {
+            close(fd)
+        }
+        if discarded > 0 {
+            onInputError("Terminal closed with \(discarded) unwritten input bytes.")
+        }
         if pid > 0 {
             var status: Int32 = 0
             if waitpid(pid, &status, WNOHANG) == 0 {
