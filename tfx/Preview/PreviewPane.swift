@@ -114,7 +114,7 @@ struct PreviewPane: View {
     }
 
     /// Read each previewed markdown file off the main thread and record
-    /// which ones reference a remote image, so `shouldShowExternalImageButton`
+    /// which ones reference an external image, so `shouldShowExternalImageButton`
     /// can hide the button for documents that have nothing to load.
     private func detectExternalImages() async {
         let targets = markdownURLs
@@ -127,7 +127,7 @@ struct PreviewPane: View {
             let hasExternalImage = await Task.detached(priority: .utility) { () -> Bool in
                 guard let data = try? PreviewTextLoader.readRegularFile(url, limit: MarkdownHTMLRenderer.maxDocumentBytes) else { return false }
                 let markdown = String(decoding: data, as: UTF8.self)
-                return MarkdownInlineHTML.containsExternalImageReference(in: markdown)
+                return MarkdownInlineHTML.containsExternalImageReference(in: markdown, baseDirectory: url.deletingLastPathComponent())
             }.value
             if Task.isCancelled { return }
             if hasExternalImage {

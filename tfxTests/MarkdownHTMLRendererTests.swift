@@ -12,7 +12,7 @@ struct MarkdownHTMLRendererTests {
     }
 
     @Test
-    func outsideLocalImagesRemainBlockedAfterConsent() throws {
+    func outsideLocalImagesRequireConsent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("docs")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -26,8 +26,8 @@ struct MarkdownHTMLRendererTests {
         let denied = MarkdownHTMLRenderer.htmlDocument(for: markdown, baseDirectory: folder, cancellation: PreviewLoadCancellation())
         #expect(denied?.components(separatedBy: "data:image/png;base64,").count == 2)
         let allowed = MarkdownHTMLRenderer.htmlDocument(for: markdown, allowsExternalImages: true, baseDirectory: folder, cancellation: PreviewLoadCancellation())
-        #expect(allowed?.components(separatedBy: "data:image/png;base64,").count == 2)
-        #expect(!MarkdownInlineHTML.containsExternalImageReference(in: markdown))
+        #expect(allowed?.components(separatedBy: "data:image/png;base64,").count == 6)
+        #expect(MarkdownInlineHTML.containsExternalImageReference(in: markdown, baseDirectory: folder))
         #expect(MarkdownInlineHTML.containsExternalImageReference(in: markdown + " ![remote](https://example.com/image.png)"))
     }
 

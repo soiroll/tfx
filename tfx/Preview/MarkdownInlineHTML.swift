@@ -12,6 +12,12 @@ enum MarkdownInlineHTML {
 
     /// One budget per rendered document, shared by headings, tables and paragraphs.
     final class ImageBudget {
+        let allowsExternalImages: Bool
+
+        init(allowsExternalImages: Bool = false) {
+            self.allowsExternalImages = allowsExternalImages
+        }
+
         var remainingBytes = MarkdownInlineHTML.maxEmbeddedImageBytes
         var remainingPixels = 25_000_000
         var remainingImages = 128
@@ -145,7 +151,7 @@ enum MarkdownInlineHTML {
             return nil
         }
         guard budget.remainingImages > 0, budget.remainingBytes > 0 else { return nil }
-        guard let data = readContainedImage(fileURL, in: baseDirectory, limit: budget.remainingBytes) else { return nil }
+        guard let data = readContainedImage(fileURL, in: budget.allowsExternalImages ? URL(fileURLWithPath: "/", isDirectory: true) : baseDirectory, limit: budget.remainingBytes) else { return nil }
         return budget.embed(data)
     }
 
@@ -176,7 +182,7 @@ enum MarkdownInlineHTML {
     /// optional title (`![alt](path "title")`), percent-decodes, expands
     /// `~`, and resolves relative paths against the markdown file's own
     /// directory.
-    private static func resolveLocalImageURL(_ rawURL: String, baseDirectory: URL?) -> URL? {
+    nonisolated private static func resolveLocalImageURL(_ rawURL: String, baseDirectory: URL?) -> URL? {
         var path = stripImageTitle(rawURL).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return nil }
 
@@ -205,7 +211,7 @@ enum MarkdownInlineHTML {
 
     /// Drop a trailing markdown image title — `path "title"` or
     /// `path 'title'` — leaving just the path/URL portion.
-    private static func stripImageTitle(_ rawURL: String) -> String {
+    nonisolated private static func stripImageTitle(_ rawURL: String) -> String {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         for quote in ["\"", "'"] where trimmed.contains(" \(quote)") && trimmed.hasSuffix(quote) {
             if let spaceQuoteRange = trimmed.range(of: " \(quote)") {
@@ -218,7 +224,7 @@ enum MarkdownInlineHTML {
 
     /// Lowercased URL scheme, or nil when the string has no scheme
     /// (a bare relative or absolute filesystem path).
-    private static func urlScheme(of rawURL: String) -> String? {
+    nonisolated private static func urlScheme(of rawURL: String) -> String? {
         let trimmed = stripImageTitle(rawURL)
         guard let colon = trimmed.firstIndex(of: ":") else { return nil }
         let candidate = trimmed[trimmed.startIndex..<colon]
@@ -302,17 +308,8 @@ enum MarkdownInlineHTML {
         return schemeAllowed.contains(scheme)
     }
 
-    /// True when the markdown source references at least one image that
-    /// would be fetched over the network (`http` / `https`). Embedded
-    /// `data:` images and local/relative paths don't count. This drives
-    /// whether the preview offers a "load external images" button at
-    /// all — there is no point showing it for a document that has no
-    /// remote images to load.
-    ///
-    /// The pattern matches the same `![alt](url)` syntax the renderer
-    /// rewrites, so it also catches the inner image of a linked-image
-    /// badge `[![alt](imgURL)](linkURL)`.
-    nonisolated static func containsExternalImageReference(in markdown: String) -> Bool {
+    /// Detect remote images and local references outside the document directory.
+    nonisolated static func containsExternalImageReference(in markdown: String, baseDirectory: URL? = nil) -> Bool {
         guard let regex = externalImagePattern else { return false }
         let nsMarkdown = markdown as NSString
         guard markdown.utf8.count <= MarkdownHTMLRenderer.maxDocumentBytes else { return false }
@@ -322,18 +319,21 @@ enum MarkdownInlineHTML {
         )
         for match in matches {
             let raw = nsMarkdown.substring(with: match.range(at: 1))
-            if isExternalImageURL(raw) { return true }
+            switch urlScheme(of: raw) {
+            case "http", "https":
+                return true
+            case "file", nil:
+                guard let baseDirectory,
+                      let url = resolveLocalImageURL(raw, baseDirectory: baseDirectory) else { continue }
+                let root = baseDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+                let requested = url.resolvingSymlinksInPath().standardizedFileURL.path
+                let prefix = root == "/" ? "/" : root + "/"
+                if !requested.hasPrefix(prefix) { return true }
+            default:
+                continue
+            }
         }
         return false
-    }
-
-    nonisolated private static func isExternalImageURL(_ rawURL: String) -> Bool {
-        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let colon = trimmed.firstIndex(of: ":") else {
-            return false
-        }
-        let scheme = trimmed[trimmed.startIndex..<colon].lowercased()
-        return scheme == "http" || scheme == "https"
     }
 
     static func escapeHTML(_ text: String) -> String {
