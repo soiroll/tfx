@@ -173,6 +173,9 @@ struct XtermTerminalWebView: NSViewRepresentable {
           terminalElement.addEventListener('mousedown', () => {
             window.webkit.messageHandlers.terminalFocus.postMessage(null);
           });
+          let fitScheduled = false;
+          let reportedCols = 0;
+          let reportedRows = 0;
           function fitAndReport() {
             const container = document.getElementById('terminal');
             if (container && container.clientWidth > 0 && container.clientHeight > 0) {
@@ -182,7 +185,19 @@ struct XtermTerminalWebView: NSViewRepresentable {
                 console.error(error);
               }
             }
-            window.webkit.messageHandlers.terminalResize.postMessage({ cols: term.cols, rows: term.rows });
+            if (term.cols !== reportedCols || term.rows !== reportedRows) {
+              reportedCols = term.cols;
+              reportedRows = term.rows;
+              window.webkit.messageHandlers.terminalResize.postMessage({ cols: term.cols, rows: term.rows });
+            }
+          }
+          function scheduleFit() {
+            if (fitScheduled) return;
+            fitScheduled = true;
+            requestAnimationFrame(() => {
+              fitScheduled = false;
+              fitAndReport();
+            });
           }
           window.tfxWrite = function(data) {
             term.write(data);
@@ -198,15 +213,15 @@ struct XtermTerminalWebView: NSViewRepresentable {
             term.options.fontSize = options.fontSize;
             term.options.letterSpacing = 0;
             term.options.theme = options.theme;
-            fitAndReport();
+            scheduleFit();
           };
-          window.addEventListener('resize', fitAndReport);
-          new ResizeObserver(fitAndReport).observe(document.body);
+          window.addEventListener('resize', scheduleFit);
+          new ResizeObserver(scheduleFit).observe(document.body);
           // The host may keep the WebView hidden until the terminal pane opens.
           // A hidden document need not receive animation frames.
           fitAndReport();
           window.webkit.messageHandlers.terminalReady.postMessage({ cols: term.cols, rows: term.rows });
-          requestAnimationFrame(fitAndReport);
+          scheduleFit();
 
         } catch (error) {
           tfxReportError(error);
@@ -228,6 +243,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         private var outputCancellable: AnyCancellable?
         private var isReady = false
         private var didAllowDocumentLoad = false
+        private var appliedTheme: XtermTheme?
 
         init(
             model: BuiltInTerminalModel,
@@ -277,8 +293,8 @@ struct XtermTerminalWebView: NSViewRepresentable {
             case "terminalReady":
                 guard !isReady else { return }
                 isReady = true
-                resize(from: message.body)
                 model.open()
+                resize(from: message.body)
                 syncCurrentOutput()
                 // Only auto-focus the terminal on ready if focus
                 // was already requested (user toggled the pane on,
@@ -341,6 +357,8 @@ struct XtermTerminalWebView: NSViewRepresentable {
         func applyTheme(theme: Theme, design: DesignTokens) {
             guard isReady else { return }
             let terminalTheme = XtermTheme(theme: theme, design: design)
+            guard appliedTheme != terminalTheme else { return }
+            appliedTheme = terminalTheme
             evaluate("window.tfxApplyTheme && window.tfxApplyTheme(\(terminalTheme.optionsJSON));")
         }
 
@@ -501,7 +519,7 @@ private final class TerminalDropWebView: WKWebView {
     }
 }
 
-private struct XtermTheme {
+private struct XtermTheme: Equatable {
     let background: String
     let foreground: String
     let cursor: String
