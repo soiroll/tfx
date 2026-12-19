@@ -52,8 +52,11 @@ final class FileBrowserModel: ObservableObject {
     @Published var errorMessage = ""
     @Published var searchText = "" {
         didSet {
-            if isSubfolderSearchRunning {
+            if searchesSubfolders {
                 stopSubfolderSearch()
+                reload()
+            } else {
+                scheduleFilterAndSort()
             }
         }
     }
