@@ -19,4 +19,9 @@ xcodebuild \
 
 APP_PATH="$DERIVED_DATA_PATH/Build/Products/Release/tfx.app"
 codesign --verify --deep --strict "$APP_PATH"
+ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null)"
+if [[ "$ENTITLEMENTS" == *"<key>com.apple.security.get-task-allow</key>"* ]]; then
+  echo "Release app has the debugging entitlement get-task-allow." >&2
+  exit 1
+fi
 echo "Built local app: $APP_PATH"
