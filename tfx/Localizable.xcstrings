@@ -2886,7 +2886,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再起動後も保持"
+            "value" : "再起動後も保持（永続）"
           }
         }
       }
