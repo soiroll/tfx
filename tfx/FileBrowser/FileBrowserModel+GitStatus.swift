@@ -111,10 +111,20 @@ extension FileBrowserModel {
         if commonDirectory != gitDirectory {
             alert.informativeText += String(localized: "\nCommon Git directory: \(commonDirectory.path)")
         }
+        alert.informativeText += "\n\n" + String(localized: "Both approval options expire if Git metadata changes or you revoke trust.")
         alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.addButton(withTitle: String(localized: "Trust Repository"))
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        if !store.approve(repository) {
+        alert.addButton(withTitle: String(localized: "Trust for This Launch"))
+        alert.addButton(withTitle: String(localized: "Trust Across Launches"))
+        let duration: GitRepositoryTrustStore.ApprovalDuration
+        switch alert.runModal() {
+        case .alertSecondButtonReturn:
+            duration = .session
+        case .alertThirdButtonReturn:
+            duration = .persistent
+        default:
+            return
+        }
+        if !store.approve(repository, duration: duration) {
             show(GitTrustError.metadataChanged)
         }
         NotificationCenter.default.post(name: .gitRepositoryTrustDidChange, object: nil)

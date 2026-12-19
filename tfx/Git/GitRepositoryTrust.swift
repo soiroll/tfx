@@ -162,16 +162,27 @@ nonisolated struct GitRepositoryIdentity: Equatable, Sendable {
     private struct InvalidMetadata: Error {}
 }
 
-/// Stores a single approved configuration fingerprint for each canonical
-/// work-tree root. A changed fingerprint removes the previous approval.
+/// Stores approvals for each canonical work-tree root. Session approvals live
+/// only in this store instance, while persistent approvals live in the user's
+/// application preferences. A changed fingerprint removes either approval.
 nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
+    enum ApprovalDuration {
+        case session
+        case persistent
+    }
+
     static let shared = GitRepositoryTrustStore()
     private let defaults: UserDefaults
     private let lock = NSLock()
-    private let key = "trustedGitRepositories.v1"
+    private let key = "trustedGitRepositories.v2"
+    private let legacyKey = "trustedGitRepositories.v1"
+    private var sessionApprovals: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if defaults.object(forKey: legacyKey) != nil {
+            defaults.removeObject(forKey: legacyKey)
+        }
     }
 
     func isTrusted(_ repository: GitRepositoryIdentity) -> Bool {
@@ -181,36 +192,56 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
     }
 
     private func isTrustedLocked(_ repository: GitRepositoryIdentity) -> Bool {
-        var approvals = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
-        guard let approved = approvals[repository.root.path] else { return false }
-        guard approved == repository.fingerprint else {
-            approvals.removeValue(forKey: repository.root.path)
-            defaults.set(approvals, forKey: key)
+        let root = repository.root.path
+        var persistentApprovals = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        let persistentFingerprint = persistentApprovals[root]
+        let sessionFingerprint = sessionApprovals[root]
+
+        guard persistentFingerprint == nil || persistentFingerprint == repository.fingerprint,
+              sessionFingerprint == nil || sessionFingerprint == repository.fingerprint else {
+            persistentApprovals.removeValue(forKey: root)
+            sessionApprovals.removeValue(forKey: root)
+            defaults.set(persistentApprovals, forKey: key)
             return false
         }
-        return true
+        return persistentFingerprint != nil || sessionFingerprint != nil
     }
 
     /// Serialize process launch with revocation. Discover again immediately
     /// before starting the process so a cached work-tree identity is never an
     /// authorization to launch Git.
     func launch(_ process: Process, for repository: GitRepositoryIdentity) throws -> Bool {
-        guard let current = GitRepositoryIdentity.discover(near: repository.root) else { return false }
+        guard let current = GitRepositoryIdentity.discover(near: repository.root) else {
+            revoke(root: repository.root)
+            return false
+        }
         lock.lock()
         defer { lock.unlock() }
+        guard current.root.path == repository.root.path else {
+            revokeLocked(root: repository.root)
+            return false
+        }
         guard isTrustedLocked(current), current == repository else { return false }
         try process.run()
         return true
     }
 
     /// Revalidate the exact snapshot shown in the approval prompt.
-    func approve(_ repository: GitRepositoryIdentity) -> Bool {
+    func approve(_ repository: GitRepositoryIdentity, duration: ApprovalDuration) -> Bool {
         guard let fingerprint = repository.fingerprint,
               GitRepositoryIdentity.discover(near: repository.root) == repository else { return false }
         lock.lock()
         defer { lock.unlock() }
+        let root = repository.root.path
         var approvals = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
-        approvals[repository.root.path] = fingerprint
+        approvals.removeValue(forKey: root)
+        sessionApprovals.removeValue(forKey: root)
+        switch duration {
+        case .session:
+            sessionApprovals[root] = fingerprint
+        case .persistent:
+            approvals[root] = fingerprint
+        }
         defaults.set(approvals, forKey: key)
         return true
     }
@@ -218,8 +249,13 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
     func revoke(root: URL) {
         lock.lock()
         defer { lock.unlock() }
+        revokeLocked(root: root)
+    }
+
+    private func revokeLocked(root: URL) {
         var approvals = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
         approvals.removeValue(forKey: root.path)
+        sessionApprovals.removeValue(forKey: root.path)
         defaults.set(approvals, forKey: key)
     }
 
@@ -227,6 +263,7 @@ nonisolated final class GitRepositoryTrustStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         defaults.removeObject(forKey: key)
+        sessionApprovals.removeAll()
     }
 }
 

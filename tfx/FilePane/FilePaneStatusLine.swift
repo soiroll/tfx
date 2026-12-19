@@ -37,11 +37,22 @@ struct FilePaneStatusLine: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
-            if let gitStatus = model.gitRepositoryStatus {
-                Text("| \(gitStatus.branchDisplayText)")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
+            if model.isGitRepositoryTrusted {
+                Button {
+                    model.changeGitRepositoryTrust()
+                } label: {
+                    if let gitStatus = model.gitRepositoryStatus {
+                        Label(gitStatus.branchDisplayText, systemImage: "lock.open")
+                    } else {
+                        Label("Git Status On", systemImage: "lock.open")
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .buttonStyle(.plain)
+                .help("Disable Git Status and Revoke Trust")
+                .accessibilityLabel("Disable Git Status and Revoke Trust")
+                .layoutPriority(1)
             } else if model.gitRepositoryIdentity != nil && !model.isGitRepositoryTrusted {
                 Button {
                     model.changeGitRepositoryTrust()

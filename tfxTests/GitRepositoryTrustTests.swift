@@ -25,7 +25,7 @@ struct GitRepositoryTrustTests {
         let trust = GitRepositoryTrustStore(defaults: defaults)
         #expect(!trust.isTrusted(repository))
         #expect(GitStatusReader.readStatus(root: root, trustStore: trust) == nil)
-        #expect(trust.approve(repository))
+        #expect(trust.approve(repository, duration: .persistent))
         #expect(GitRepositoryTrustStore(defaults: defaults).isTrusted(repository))
 
         try Data("[core]\n\tfsmonitor = /tmp/example\n".utf8).write(to: git.appendingPathComponent("config"))
@@ -33,8 +33,8 @@ struct GitRepositoryTrustTests {
         #expect(changed.fingerprint != repository.fingerprint)
         #expect(!trust.isTrusted(changed))
         #expect(!trust.isTrusted(repository))
-        #expect(!trust.approve(repository))
-        #expect(trust.approve(changed))
+        #expect(!trust.approve(repository, duration: .persistent))
+        #expect(trust.approve(changed, duration: .persistent))
         trust.revoke(root: changed.root)
         #expect(!trust.isTrusted(changed))
     }
@@ -60,15 +60,15 @@ struct GitRepositoryTrustTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let trust = GitRepositoryTrustStore(defaults: defaults)
-        #expect(trust.approve(repository))
+        #expect(trust.approve(repository, duration: .persistent))
         try Data("[core]\n\tfsmonitor = false\n".utf8).write(to: git.appendingPathComponent("config.worktree"))
         let updated = try #require(GitRepositoryIdentity.discover(near: worktree))
         #expect(!trust.isTrusted(updated))
-        #expect(trust.approve(updated))
+        #expect(trust.approve(updated, duration: .persistent))
         try Data("[include]\n\tpath = external.config\n".utf8).write(to: common.appendingPathComponent("config"))
         let unsupported = try #require(GitRepositoryIdentity.discover(near: worktree))
         #expect(unsupported.fingerprint == nil)
-        #expect(!trust.approve(unsupported))
+        #expect(!trust.approve(unsupported, duration: .persistent))
         #expect(!trust.isTrusted(unsupported))
     }
 
@@ -87,15 +87,81 @@ struct GitRepositoryTrustTests {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/touch")
         process.arguments = [marker.path]
         #expect(try !trust.launch(process, for: repository))
-        #expect(trust.approve(repository))
+        #expect(trust.approve(repository, duration: .persistent))
         try Data("[core]\n\tbare = false\n".utf8).write(to: git.appendingPathComponent("config"))
         #expect(try !trust.launch(process, for: repository))
         #expect(!FileManager.default.fileExists(atPath: marker.path))
         let changed = try #require(GitRepositoryIdentity.discover(near: root))
-        #expect(trust.approve(changed))
+        #expect(trust.approve(changed, duration: .persistent))
         #expect(try trust.launch(process, for: changed))
         process.waitUntilExit()
         #expect(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    @Test
+    func sessionApprovalExpiresWithStoreAndFingerprintChangesClearBothDurations() throws {
+        let root = try fixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = try createMetadata(in: root)
+        let repository = try #require(GitRepositoryIdentity.discover(near: root))
+        let suite = "tfx-git-trust-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let sessionTrust = GitRepositoryTrustStore(defaults: defaults)
+        #expect(sessionTrust.approve(repository, duration: .session))
+        #expect(sessionTrust.isTrusted(repository))
+        #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
+        #expect(!GitRepositoryTrustStore(defaults: defaults).isTrusted(repository))
+
+        #expect(sessionTrust.approve(repository, duration: .persistent))
+        #expect(sessionTrust.isTrusted(repository))
+        #expect(GitRepositoryTrustStore(defaults: defaults).isTrusted(repository))
+
+        #expect(sessionTrust.approve(repository, duration: .session))
+        #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
+        #expect(!GitRepositoryTrustStore(defaults: defaults).isTrusted(repository))
+
+        try Data("[core]\n\tbare = false\n".utf8).write(to: git.appendingPathComponent("config"))
+        let sessionChanged = try #require(GitRepositoryIdentity.discover(near: root))
+        #expect(!sessionTrust.isTrusted(sessionChanged))
+        #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
+        #expect(!GitRepositoryTrustStore(defaults: defaults).isTrusted(sessionChanged))
+
+        #expect(sessionTrust.approve(sessionChanged, duration: .persistent))
+        try Data("[core]\n\tbare = true\n".utf8).write(to: git.appendingPathComponent("config"))
+        let persistentChanged = try #require(GitRepositoryIdentity.discover(near: root))
+        #expect(!sessionTrust.isTrusted(persistentChanged))
+        #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
+
+        #expect(sessionTrust.approve(persistentChanged, duration: .session))
+        sessionTrust.revoke(root: persistentChanged.root)
+        #expect(!sessionTrust.isTrusted(persistentChanged))
+        #expect(sessionTrust.approve(persistentChanged, duration: .persistent))
+        sessionTrust.revoke(root: persistentChanged.root)
+        #expect(!sessionTrust.isTrusted(persistentChanged))
+        #expect(sessionTrust.approve(persistentChanged, duration: .persistent))
+        sessionTrust.revokeAll()
+        #expect(!sessionTrust.isTrusted(persistentChanged))
+        #expect(!GitRepositoryTrustStore(defaults: defaults).isTrusted(persistentChanged))
+    }
+
+    @Test
+    func legacyPersistentApprovalsAreDiscarded() throws {
+        let root = try fixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try createMetadata(in: root)
+        let repository = try #require(GitRepositoryIdentity.discover(near: root))
+        let suite = "tfx-git-trust-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fingerprint = try #require(repository.fingerprint)
+        defaults.set([repository.root.path: fingerprint], forKey: "trustedGitRepositories.v1")
+
+        let trust = GitRepositoryTrustStore(defaults: defaults)
+        #expect(!trust.isTrusted(repository))
+        #expect(defaults.object(forKey: "trustedGitRepositories.v1") == nil)
+        #expect((defaults.dictionary(forKey: "trustedGitRepositories.v2") as? [String: String] ?? [:]).isEmpty)
     }
 
     private func fixtureDirectory() throws -> URL {
