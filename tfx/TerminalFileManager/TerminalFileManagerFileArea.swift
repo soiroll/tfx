@@ -112,7 +112,9 @@ extension TerminalFileManagerView {
         let paneModel = paneID == .left ? leftModel : rightModel
 
         return VStack(spacing: 0) {
-            filePaneTabStrip(paneID)
+            if tabs(for: paneID).count >= 2 {
+                filePaneTabStrip(paneID)
+            }
 
             FilePane(
                 model: paneModel,
