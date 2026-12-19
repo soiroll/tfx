@@ -234,7 +234,7 @@ struct UserCommandConfigurationTests {
     }
 
     @Test(arguments: ["echo '{path}'", "echo \"{path}\"", "echo \\{path}", "echo pre{path}",
-                      "echo $(echo {path})", "echo $(( {path} ))", "cat <<EOF\n{path}\nEOF",
+                      "echo $(echo {path})", "echo $(( {path} ))", "echo $[ {path} ]", "cat <<EOF\n{path}\nEOF",
                       "cat <<EOF\nhello\nEOF\necho {path}", "echo `echo {path}`"])
     func unsafeTemplateContextsFailClosed(source: String) {
         #expect(throws: UserCommandExecutionError.self) {

@@ -110,6 +110,12 @@ enum UserCommandTemplate {
                 hasUnsupportedSyntax = true
             }
 
+            // Bash also supports legacy arithmetic expansion `$[...]`.
+            // Its contents can recursively interpret argument values as code.
+            if character == "$", nextIs("[") {
+                hasUnsupportedSyntax = true
+            }
+
             if context == .doubleQuote {
                 if character == "\"" { contexts.removeLast() }
                 body.append(character)
@@ -179,7 +185,7 @@ enum UserCommandExecutionError: LocalizedError {
         case .ambiguousToken(let token):
             return String(localized: "Use \(token) as a bare shell argument or variable assignment. Quoted, escaped, embedded, and complex shell contexts for template tokens are unsupported.")
         case .invalidTemplate:
-            return String(localized: "This command template contains unsupported shell syntax. Do not combine template tokens with here-documents or backticks.")
+            return String(localized: "This command template contains unsupported shell syntax. Do not combine template tokens with here-documents, backticks, or legacy arithmetic expansion.")
         }
     }
 }
