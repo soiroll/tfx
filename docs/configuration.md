@@ -239,6 +239,9 @@ Automatic Git status is disabled until you trust the repository using the
 file-pane status line or context menu. Choose **Trust for This Launch** for
 the current tfx process, or **Trust Across Launches** to save approval in macOS
 user preferences, independently of the repository and `config.toml`.
+Persistent approvals use the `trustedGitRepositories.v2` key in the app's
+standard preferences domain (`org.spumoni.tfx`), stored at
+`~/Library/Preferences/org.spumoni.tfx.plist`.
 Both options apply to the canonical work tree and its Git metadata fingerprint.
 Changes to that fingerprint require fresh approval. Disable Git status and
 revoke trust from the status line or context menu, or revoke all repositories
