@@ -120,7 +120,7 @@ nonisolated enum SafeFileCopier {
     }
 
     static func totalSize(of url: URL, progress: Progress? = nil) -> Int64 {
-        guard let root = try? stamp(url) else { return 0 }
+        guard progress?.isCancelled != true, let root = try? stamp(url) else { return 0 }
         if root.type == S_IFREG { return root.size }
         guard root.type == S_IFDIR, let enumerator = FileManager.default.enumerator(at: url,
             includingPropertiesForKeys: nil) else { return 0 }
@@ -134,14 +134,9 @@ nonisolated enum SafeFileCopier {
             if progress?.isCancelled == true { break }
             guard visitedEntries < maxTreeEntries else { break }
             visitedEntries += 1
-            guard let value = try? stamp(item) else { continue }
-            if value.type != S_IFDIR {
-                enumerator.skipDescendants()
-                if value.type == S_IFREG {
-                    let (sum, overflow) = size.addingReportingOverflow(value.size)
-                    size = overflow ? .max : sum
-                }
-            }
+            guard let value = try? stamp(item), value.type == S_IFREG else { continue }
+            let (sum, overflow) = size.addingReportingOverflow(value.size)
+            size = overflow ? .max : sum
         }
         return size
     }
@@ -317,7 +312,9 @@ nonisolated enum SafeFileCopier {
             guard entries.count < maxTreeEntries else { throw SafeFileCopierError.treeLimitExceeded }
             let value = try stamp(item)
             guard entries.updateValue(value, forKey: relative) == nil else { throw SafeFileCopierError.sourceChanged(root) }
-            if value.type != S_IFDIR { enumerator.skipDescendants() }
+            // Foundation does not descend into symbolic links. Calling
+            // skipDescendants() on a regular file can skip sibling entries.
+            // Only the explicitly excluded staging directory is skipped.
         }
         if let failure { throw failure }
         return SourceSnapshot(entries: entries)

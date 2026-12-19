@@ -27,6 +27,29 @@ struct SafeFileCopierTests {
         #expect(SafeFileCopier.totalSize(of: source, progress: cancelled) == 0)
     }
 
+    @Test func verifiedMovePreservesEveryNestedSibling() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: source.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        let files = ["first": Data([1]), "second": Data([2]), "nested/first": Data([3]), "nested/second": Data([4])]
+        for (path, bytes) in files { try bytes.write(to: source.appendingPathComponent(path)) }
+        try FileManager.default.createSymbolicLink(atPath: source.appendingPathComponent("link").path, withDestinationPath: "nested")
+
+        let receipt = try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false,
+                                                     progress: Progress(), requireMoveSafe: true)
+        for (path, bytes) in files {
+            try #require(Data(contentsOf: destination.appendingPathComponent(path)) == bytes)
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: destination.appendingPathComponent("link").path) == "nested")
+        try SafeFileCopier.removeVerifiedSource(source, snapshot: receipt, progress: Progress())
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        for (path, bytes) in files {
+            #expect(try Data(contentsOf: destination.appendingPathComponent(path)) == bytes)
+        }
+    }
+
     @Test func publicationPreservesContestedDestinationAndRejectsIncompleteTrees() throws {
         let root = try makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
