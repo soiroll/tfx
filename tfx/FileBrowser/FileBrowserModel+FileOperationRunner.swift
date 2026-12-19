@@ -68,7 +68,11 @@ extension FileBrowserModel {
             // progress bar reflects actual work rather than item
             // count, and so the same-volume move fast path can
             // credit its bytes without re-walking the tree.
-            let requestSizes = requests.map { request -> Int64 in
+            var zipDeadline: ContinuousClock.Instant?
+            var requestSizes: [Int64] = []
+            var cancelledDuringPreflight = false
+            for request in requests {
+                if progress.isCancelled { break }
                 let source = request.sourceURL
                 let scoped = source.startAccessingSecurityScopedResource()
                 defer {
@@ -76,8 +80,30 @@ extension FileBrowserModel {
                         source.stopAccessingSecurityScopedResource()
                     }
                 }
-                if ZipArchiveBrowser.canCopyFromArchive(source) { return ZipArchiveBrowser.totalSize(of: source) }
-                return SafeFileCopier.totalSize(of: source, progress: progress)
+                if ZipArchiveBrowser.canCopyFromArchive(source) {
+                    if zipDeadline == nil {
+                        zipDeadline = ContinuousClock.now.advanced(by: .seconds(60))
+                    }
+                    do {
+                        requestSizes.append(try ZipArchiveBrowser.totalSize(of: source, progress: progress, deadline: zipDeadline))
+                    } catch SafeFileCopierError.cancelled {
+                        cancelledDuringPreflight = true
+                        break
+                    } catch {
+                        // Keep the runner's per-item failure policy. The copy
+                        // phase will report the archive error for this item.
+                        requestSizes.append(0)
+                    }
+                } else {
+                    requestSizes.append(SafeFileCopier.totalSize(of: source, progress: progress))
+                }
+            }
+            if cancelledDuringPreflight || progress.isCancelled {
+                DispatchQueue.main.async { [weak self] in
+                    self?.activeOperations.removeAll { $0 === viewModel }
+                    completion([], [])
+                }
+                return
             }
             progress.totalUnitCount = max(requestSizes.reduce(0) { total, size in
                 let (sum, overflow) = total.addingReportingOverflow(size)
@@ -87,7 +113,7 @@ extension FileBrowserModel {
             var added: [URL] = []
             var removed: [URL] = []
             var remainingZipBudget = ZipArchiveReader.maxExtractedBytes
-            var zipDeadline: ContinuousClock.Instant?
+            let sharedZipDeadline = zipDeadline ?? ContinuousClock.now.advanced(by: .seconds(60))
 
             for (requestIndex, request) in requests.enumerated() {
                 if progress.isCancelled { break }
@@ -104,11 +130,9 @@ extension FileBrowserModel {
                     }
 
                     if ZipArchiveBrowser.canCopyFromArchive(source) {
-                        if zipDeadline == nil { zipDeadline = ContinuousClock.now + .seconds(60) }
-                        guard let zipDeadline, ContinuousClock.now < zipDeadline else {
-                            throw ZipArchiveBrowserError.limitExceeded
-                        }
-                        let copied = try ZipArchiveBrowser.copyVirtualItem(source, to: destURL, progress: progress, remainingBudget: &remainingZipBudget)
+                        let copied = try ZipArchiveBrowser.copyVirtualItem(source, to: destURL, progress: progress,
+                                                                            remainingBudget: &remainingZipBudget,
+                                                                            deadline: sharedZipDeadline)
                         added.append(copied)
                         continue
                     }

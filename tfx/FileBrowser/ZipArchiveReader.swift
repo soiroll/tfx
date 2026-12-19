@@ -31,8 +31,10 @@ nonisolated struct ZipArchiveReader {
     private let quarantine: Data?
     let entries: [Entry]
 
-    init(url: URL) throws {
-        deadline = ContinuousClock.now.advanced(by: .seconds(60))
+    init(url: URL, deadline operationDeadline: ContinuousClock.Instant? = nil,
+         progress: Progress? = nil) throws {
+        deadline = operationDeadline ?? ContinuousClock.now.advanced(by: .seconds(60))
+        try Self.validateDeadline(deadline: deadline, progress: progress)
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw ZipArchiveBrowserError.invalidArchive(url) }
         handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -40,6 +42,7 @@ nonisolated struct ZipArchiveReader {
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 22 else {
             throw ZipArchiveBrowserError.invalidArchive(url)
         }
+        try Self.validateDeadline(deadline: deadline, progress: progress)
         let quarantineSize = fgetxattr(fd, "com.apple.quarantine", nil, 0, 0, 0)
         if quarantineSize > 0 {
             guard quarantineSize <= 64 * 1024 else { throw ZipArchiveBrowserError.limitExceeded }
@@ -56,6 +59,7 @@ nonisolated struct ZipArchiveReader {
         let fileSize = UInt64(info.st_size)
         let tailSize = Int(min(fileSize, 65_557))
         let tail = try Self.read(handle, at: fileSize - UInt64(tailSize), count: tailSize)
+        try Self.validateDeadline(deadline: deadline, progress: progress)
         guard let eocd = stride(from: tail.count - 22, through: 0, by: -1).first(where: {
             tail.u32($0) == 0x06054b50 && $0 + 22 + Int(tail.u16($0 + 20)) == tail.count
         }) else { throw ZipArchiveBrowserError.invalidArchive(url) }
@@ -76,11 +80,12 @@ nonisolated struct ZipArchiveReader {
         let eocdOffset = fileSize - UInt64(tailSize) + UInt64(eocd)
         guard centralOffset + centralSize == eocdOffset else { throw ZipArchiveBrowserError.invalidArchive(url) }
         let central = try Self.read(handle, at: centralOffset, count: Int(centralSize))
+        try Self.validateDeadline(deadline: deadline, progress: progress)
         var result: [Entry] = []
         var entriesByPath: [String: Bool] = [:]
         var offset = 0
         for _ in 0..<count {
-            guard ContinuousClock.now < deadline else { throw ZipArchiveBrowserError.limitExceeded }
+            try Self.validateDeadline(deadline: deadline, progress: progress)
             guard central.count - offset >= 46, central.u32(offset) == 0x02014b50 else {
                 throw ZipArchiveBrowserError.invalidArchive(url)
             }
@@ -126,12 +131,15 @@ nonisolated struct ZipArchiveReader {
         guard offset == central.count else { throw ZipArchiveBrowserError.invalidArchive(url) }
         // A file may not also be an ancestor of another file.
         for entry in result {
+            try Self.validateDeadline(deadline: deadline, progress: progress)
             var parent = entry.name
             while let separator = parent.lastIndex(of: "/") {
+                try Self.validateDeadline(deadline: deadline, progress: progress)
                 parent = String(parent[..<separator])
                 if entriesByPath[parent] == false { throw ZipArchiveBrowserError.invalidEntry(entry.name) }
             }
         }
+        try Self.validateDeadline(deadline: deadline, progress: progress)
         entries = result
     }
 
@@ -234,9 +242,11 @@ nonisolated struct ZipArchiveReader {
         }
     }
 
-    func checkExtractionDeadline(_ progress: Progress?) throws { try checkDeadline(progress) }
+    func checkDeadline(_ progress: Progress?) throws {
+        try Self.validateDeadline(deadline: deadline, progress: progress)
+    }
 
-    private func checkDeadline(_ progress: Progress?) throws {
+    private static func validateDeadline(deadline: ContinuousClock.Instant, progress: Progress?) throws {
         if progress?.isCancelled == true || Task.isCancelled { throw SafeFileCopierError.cancelled }
         guard ContinuousClock.now < deadline else { throw ZipArchiveBrowserError.limitExceeded }
     }

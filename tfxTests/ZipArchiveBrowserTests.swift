@@ -99,6 +99,60 @@ struct ZipArchiveBrowserTests {
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["archive.zip"])
     }
+
+    @Test func capsImplicitDirectoriesBeforeCreatingExtractionTree() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("many-directories.zip")
+        let entries = (0..<2_000).map { index in
+            (name: String(format: "p%04d", index) + "/" + String(repeating: "d/", count: 126) + "file.txt",
+             body: Data(), declaredSize: nil as UInt32?)
+        }
+        try makeZip(entries, at: archive)
+        let destination = root.appendingPathComponent("output")
+        #expect(throws: ZipArchiveBrowserError.self) {
+            try ZipArchiveBrowser.extractArchive(archive, to: destination)
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test func zipPreflightUsesTheSharedOperationDeadline() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("archive.zip")
+        try makeZip([("folder/file.txt", Data([1]), nil)], at: archive)
+        let virtualFolder = archive.appendingPathComponent("folder")
+        let expiredDeadline = ContinuousClock.now.advanced(by: .seconds(-1))
+        #expect(throws: ZipArchiveBrowserError.self) {
+            try ZipArchiveBrowser.totalSize(of: virtualFolder, deadline: expiredDeadline)
+        }
+        let destination = root.appendingPathComponent("copied-folder")
+        var budget = ZipArchiveReader.maxExtractedBytes
+        #expect(throws: ZipArchiveBrowserError.self) {
+            try ZipArchiveBrowser.copyVirtualItem(virtualFolder, to: destination, progress: nil,
+                                                  remainingBudget: &budget, deadline: expiredDeadline)
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test func capsAggregateImplicitDirectoryPathBytes() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("archive.zip")
+        try makeZip([("placeholder", Data(), nil)], at: archive)
+        let reader = try ZipArchiveReader(url: archive)
+        let longComponent = String(repeating: "b", count: 250)
+        let entries = (0..<2_000).map { index in
+            let firstComponent = String(repeating: "a", count: 240) + String(format: "%04d", index)
+            let path = ([firstComponent] + Array(repeating: longComponent, count: 15) + ["file.txt"])
+                .joined(separator: "/")
+            return ZipArchiveReader.Entry(name: path, rawName: Data(path.utf8), isDirectory: false,
+                                          flags: 0, method: 0, crc: 0, compressedSize: 0, size: 0, localOffset: 0)
+        }
+        #expect(throws: ZipArchiveBrowserError.self) {
+            try ZipArchiveBrowser.validateMaterializedNodeCount(entries, reader: reader, prefix: "")
+        }
+    }
 }
 
 private extension Data {

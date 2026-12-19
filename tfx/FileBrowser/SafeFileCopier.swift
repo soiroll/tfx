@@ -102,6 +102,8 @@ nonisolated enum SafeFileCopier {
 
     static func currentStamp(_ url: URL) -> FileStamp? { try? stamp(url) }
 
+    static let maxTreeEntries = 250_000
+
     static func validateTransfer(from source: URL, to destination: URL, moving: Bool) throws {
         let sourceStamp = try stamp(source)
         if let target = currentStamp(destination), sourceStamp.device == target.device, sourceStamp.inode == target.inode {
@@ -123,11 +125,23 @@ nonisolated enum SafeFileCopier {
         guard root.type == S_IFDIR, let enumerator = FileManager.default.enumerator(at: url,
             includingPropertiesForKeys: nil) else { return 0 }
         var size: Int64 = 0
+        // The root itself counts toward the same tree limit enforced by the
+        // copy snapshot. This walk is only a progress estimate, so stop at
+        // the limit and let the snapshot report an oversized tree. Same-volume
+        // moves can still use their atomic rename fast path.
+        var visitedEntries = 1
         for case let item as URL in enumerator {
             if progress?.isCancelled == true { break }
-            guard let value = try? stamp(item), value.type == S_IFREG else { continue }
-            let (sum, overflow) = size.addingReportingOverflow(value.size)
-            size = overflow ? .max : sum
+            guard visitedEntries < maxTreeEntries else { break }
+            visitedEntries += 1
+            guard let value = try? stamp(item) else { continue }
+            if value.type != S_IFDIR {
+                enumerator.skipDescendants()
+                if value.type == S_IFREG {
+                    let (sum, overflow) = size.addingReportingOverflow(value.size)
+                    size = overflow ? .max : sum
+                }
+            }
         }
         return size
     }
@@ -300,7 +314,7 @@ nonisolated enum SafeFileCopier {
                 enumerator.skipDescendants()
                 continue
             }
-            guard entries.count < 250_000 else { throw SafeFileCopierError.treeLimitExceeded }
+            guard entries.count < maxTreeEntries else { throw SafeFileCopierError.treeLimitExceeded }
             let value = try stamp(item)
             guard entries.updateValue(value, forKey: relative) == nil else { throw SafeFileCopierError.sourceChanged(root) }
             if value.type != S_IFDIR { enumerator.skipDescendants() }

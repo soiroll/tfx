@@ -13,6 +13,20 @@ struct SafeFileCopierTests {
         return root
     }
 
+    @Test func boundedSizeEstimateCountsFilesAndHonorsCancellation() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: source.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: source.appendingPathComponent("first"))
+        try Data([4, 5]).write(to: source.appendingPathComponent("nested/second"))
+
+        #expect(SafeFileCopier.totalSize(of: source) == 5)
+        let cancelled = Progress(totalUnitCount: 1)
+        cancelled.cancel()
+        #expect(SafeFileCopier.totalSize(of: source, progress: cancelled) == 0)
+    }
+
     @Test func publicationPreservesContestedDestinationAndRejectsIncompleteTrees() throws {
         let root = try makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -34,6 +34,9 @@ nonisolated enum ZipArchiveBrowserError: LocalizedError {
 }
 
 nonisolated enum ZipArchiveBrowser {
+    static let maxMaterializedNodes = SafeFileCopier.maxTreeEntries
+    static let maxMaterializedDirectoryPathBytes = 64 * 1024 * 1024
+
     static func location(for url: URL) -> ZipArchiveLocation? {
         let standardizedURL = url.standardizedFileURL
         let pathComponents = standardizedURL.pathComponents
@@ -111,12 +114,20 @@ nonisolated enum ZipArchiveBrowser {
         }
     }
 
-    static func totalSize(of virtualURL: URL) -> Int64 {
-        guard let location = location(for: virtualURL), let reader = try? ZipArchiveReader(url: location.archiveURL) else { return 0 }
+    static func totalSize(of virtualURL: URL, progress: Progress? = nil,
+                          deadline: ContinuousClock.Instant? = nil) throws -> Int64 {
+        guard let location = location(for: virtualURL) else { return 0 }
+        let reader = try ZipArchiveReader(url: location.archiveURL, deadline: deadline, progress: progress)
         let prefix = location.innerPath + "/"
-        return Int64(reader.entries.filter {
-            !isAppleDouble($0.name) && ($0.name == location.innerPath || $0.name.hasPrefix(prefix))
-        }.reduce(UInt64(0)) { min(ZipArchiveReader.maxExtractedBytes, $0 + $1.size) })
+        var total: UInt64 = 0
+        for entry in reader.entries {
+            try reader.checkDeadline(progress)
+            guard !isAppleDouble(entry.name),
+                  (entry.name == location.innerPath || entry.name.hasPrefix(prefix)) else { continue }
+            let (sum, overflow) = total.addingReportingOverflow(entry.size)
+            total = overflow ? ZipArchiveReader.maxExtractedBytes : min(ZipArchiveReader.maxExtractedBytes, sum)
+        }
+        return Int64(total)
     }
 
     static func copyVirtualItem(_ virtualURL: URL, into targetDirectory: URL) throws -> [URL] {
@@ -130,19 +141,23 @@ nonisolated enum ZipArchiveBrowser {
     }
 
     static func copyVirtualItem(_ virtualURL: URL, to destination: URL, progress: Progress?,
-                                remainingBudget: inout UInt64) throws -> URL {
+                                remainingBudget: inout UInt64,
+                                deadline: ContinuousClock.Instant? = nil) throws -> URL {
         guard let location = location(for: virtualURL), !location.isRoot else {
             throw ZipArchiveBrowserError.invalidEntry(virtualURL.path)
         }
         let targetDirectory = destination.deletingLastPathComponent()
         guard self.location(for: targetDirectory) == nil else { throw ZipArchiveBrowserError.unsupportedWrite }
-        let reader = try ZipArchiveReader(url: location.archiveURL)
+        let reader = try ZipArchiveReader(url: location.archiveURL, deadline: deadline, progress: progress)
         let prefix = location.innerPath + "/"
         let selected = reader.entries.filter {
             !isAppleDouble($0.name) && ($0.name == location.innerPath || $0.name.hasPrefix(prefix))
         }
         guard !selected.isEmpty else { throw ZipArchiveBrowserError.invalidEntry(location.innerPath) }
         let isDirectory = selected.contains { $0.isDirectory || $0.name.hasPrefix(prefix) }
+        if isDirectory {
+            try validateMaterializedNodeCount(selected, reader: reader, prefix: prefix, progress: progress)
+        }
         let staging = try SafeFileCopier.makePrivateDirectory(in: targetDirectory)
         defer { try? FileManager.default.removeItem(at: staging) }
         let payload = staging.appendingPathComponent("payload")
@@ -151,29 +166,69 @@ nonisolated enum ZipArchiveBrowser {
         } else {
             try reader.write(selected[0], to: payload, remainingBudget: &remainingBudget, progress: progress)
         }
-        try reader.checkExtractionDeadline(progress)
+        try reader.checkDeadline(progress)
         try SafeFileCopier.renameExclusive(payload, destination)
         return destination
     }
 
     static func extractArchive(_ archiveURL: URL, to destination: URL) throws {
         let reader = try ZipArchiveReader(url: archiveURL)
+        try validateMaterializedNodeCount(reader.entries, reader: reader, prefix: "")
         let staging = try SafeFileCopier.makePrivateDirectory(in: destination.deletingLastPathComponent())
         defer { try? FileManager.default.removeItem(at: staging) }
         let payload = staging.appendingPathComponent("payload", isDirectory: true)
         var budget = ZipArchiveReader.maxExtractedBytes
         // AppleDouble metadata is kept as ordinary files on full extraction.
         try extractTree(reader.entries, reader: reader, prefix: "", to: payload, budget: &budget)
+        try reader.checkDeadline(nil)
         try SafeFileCopier.renameExclusive(payload, destination)
+    }
+
+    static func validateMaterializedNodeCount(_ entries: [ZipArchiveReader.Entry], reader: ZipArchiveReader,
+                                              prefix: String, progress: Progress? = nil) throws {
+        var directories: Set<String> = [""]
+        var directoryPathBytes = 0
+        var fileCount = 0
+        for entry in entries {
+            try reader.checkDeadline(progress)
+            guard entry.name.hasPrefix(prefix) else { continue }
+            let relative = String(entry.name.dropFirst(prefix.count))
+            guard !relative.isEmpty else { continue }
+            let components = relative.split(separator: "/").map(String.init)
+            let directoryComponentCount = entry.isDirectory ? components.count : components.count - 1
+            var path = ""
+            for component in components.prefix(directoryComponentCount) {
+                try reader.checkDeadline(progress)
+                path += path.isEmpty ? component : "/" + component
+                if !directories.contains(path) {
+                    let (totalPathBytes, overflow) = directoryPathBytes.addingReportingOverflow(path.utf8.count)
+                    guard !overflow, totalPathBytes <= maxMaterializedDirectoryPathBytes else {
+                        throw ZipArchiveBrowserError.limitExceeded
+                    }
+                    directoryPathBytes = totalPathBytes
+                    directories.insert(path)
+                }
+                guard directories.count + fileCount <= maxMaterializedNodes else {
+                    throw ZipArchiveBrowserError.limitExceeded
+                }
+            }
+            if !entry.isDirectory {
+                fileCount += 1
+                guard directories.count + fileCount <= maxMaterializedNodes else {
+                    throw ZipArchiveBrowserError.limitExceeded
+                }
+            }
+        }
     }
 
     private static func extractTree(_ entries: [ZipArchiveReader.Entry], reader: ZipArchiveReader, prefix: String,
                                     to root: URL, budget: inout UInt64, progress: Progress? = nil) throws {
+        try reader.checkDeadline(progress)
         guard mkdir(root.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try reader.applyQuarantine(to: root)
         var directories: Set<String> = [""]
         for entry in entries {
-            try reader.checkExtractionDeadline(progress)
+            try reader.checkDeadline(progress)
             if !entry.name.hasPrefix(prefix) { continue } // The selected directory's own marker.
             let relative = String(entry.name.dropFirst(prefix.count))
             guard !relative.isEmpty else { continue }
@@ -181,6 +236,7 @@ nonisolated enum ZipArchiveBrowser {
             var directory = root
             var path = ""
             for component in (entry.isDirectory ? components : Array(components.dropLast())) {
+                try reader.checkDeadline(progress)
                 path += path.isEmpty ? component : "/" + component
                 directory.appendPathComponent(component, isDirectory: true)
                 if directories.insert(path).inserted {
