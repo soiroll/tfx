@@ -22,6 +22,7 @@ extension FileBrowserModel {
         selecting selectionURL: URL? = nil,
         updatesFolderTreeSelection: Bool = true,
         anchorsFolderTreeToTop: Bool = true,
+        pendingTabID: UUID? = nil,
         beforeCommit: (() -> Bool)? = nil,
         onSuccess: (() -> Void)? = nil
     ) {
@@ -29,6 +30,7 @@ extension FileBrowserModel {
         let generation = navigationGeneration
         let cancellation = DirectoryLoadCancellation()
         navigationCancellation = cancellation
+        pendingNavigationTabID = pendingTabID
         let validate = navigationValidator
         navigationCompletion = { [weak self] result in
             guard let self else { return }
@@ -37,10 +39,11 @@ extension FileBrowserModel {
                 self.show(error)
             case let .success(destination):
                 guard beforeCommit?() ?? true else { return }
-                if destination.url != self.currentDirectory.standardizedFileURL {
+                let changesPath = destination.url.path != self.currentDirectory.standardizedFileURL.path
+                if changesPath || destination.isArchive != self.isBrowsingArchive {
                     self.commitNavigation(
-                        to: destination.url, isArchive: destination.isArchive,
-                        recordsHistory: recordsHistory, expandsTarget: expandsTarget,
+                        to: destination,
+                        recordsHistory: recordsHistory && changesPath, expandsTarget: expandsTarget,
                         selecting: selectionURL, updatesFolderTreeSelection: updatesFolderTreeSelection,
                         anchorsFolderTreeToTop: anchorsFolderTreeToTop
                     )
@@ -48,43 +51,88 @@ extension FileBrowserModel {
                 onSuccess?()
             }
         }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard !cancellation.isCancelled else { return }
-            let result = Result {
-                let candidate: URL
-                if opensParentForFiles {
-                    candidate = FileBrowserExternalActions.directoryURLForNavigation(directory)
-                        ?? directory.deletingLastPathComponent()
-                } else {
-                    candidate = directory
-                }
-                guard !cancellation.isCancelled else { throw CancellationError() }
-                return try validate(candidate)
+        beginValidation(directory, opensParentForFiles: opensParentForFiles,
+                        cancellation: cancellation, generation: generation, validate: validate)
+    }
+
+    fileprivate func beginValidation(
+        _ directory: URL, opensParentForFiles: Bool = false,
+        cancellation: DirectoryLoadCancellation, generation: Int,
+        validate: (@Sendable (URL, DirectoryLoadCancellation) throws -> FileBrowserNavigationDestination)?
+    ) {
+        navigationExecutor.submit(cancellation: cancellation, work: {
+            guard !cancellation.isCancelled else { throw CancellationError() }
+            if let validate {
+                let candidate = opensParentForFiles
+                    ? FileBrowserExternalActions.directoryURLForNavigation(directory) ?? directory.deletingLastPathComponent()
+                    : directory
+                return try validate(candidate, cancellation)
             }
-            guard !cancellation.isCancelled else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !cancellation.isCancelled,
-                      self.navigationGeneration == generation else { return }
-                let completion = self.navigationCompletion
-                self.navigationCompletion = nil
-                self.navigationCancellation = nil
-                completion?(result)
-            }
+            return try FileBrowserNavigationDestination.validate(
+                directory, cancellation: cancellation, opensParentForFiles: opensParentForFiles
+            )
+        }, completion: { [weak self] result in
+            self?.finishValidation(result, cancellation: cancellation, generation: generation)
+        })
+        let timeout = navigationTimeout
+        navigationTimeoutTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(timeout))
+            } catch { return }
+            guard let self, self.navigationCancellation === cancellation else { return }
+            self.navigationExecutor.discardPending()
+            self.finishValidation(.failure(NavigationValidationError.timedOut),
+                                  cancellation: cancellation, generation: generation)
+            cancellation.cancel()
         }
+    }
+
+    private func finishValidation(_ result: Result<FileBrowserNavigationDestination, Error>,
+                                  cancellation: DirectoryLoadCancellation, generation: Int) {
+        guard navigationGeneration == generation, navigationCancellation === cancellation,
+              !cancellation.isCancelled else { return }
+        let completion = navigationCompletion
+        if navigationCancellationHandler == nil {
+            navigationTimeoutTask?.cancel()
+            navigationTimeoutTask = nil
+            navigationCompletion = nil
+            navigationCancellation = nil
+            pendingNavigationTabID = nil
+        }
+        completion?(result)
     }
 
     func cancelPendingNavigation() {
         navigationGeneration += 1
         navigationCancellation?.cancel()
+        navigationTimeoutTask?.cancel()
+        navigationTimeoutTask = nil
         navigationCancellation = nil
         navigationCompletion = nil
+        pendingNavigationTabID = nil
+        navigationExecutor.discardPending()
+        let handler = navigationCancellationHandler
+        navigationCancellationHandler = nil
+        handler?()
     }
 
-    private func commitNavigation(
-        to target: URL, isArchive: Bool, recordsHistory: Bool, expandsTarget: Bool,
+    func swapDirectories(with other: FileBrowserModel) {
+        guard currentDirectory.standardizedFileURL.path != other.currentDirectory.standardizedFileURL.path else { return }
+        cancelPendingNavigation()
+        other.cancelPendingNavigation()
+        let swap = DirectorySwap(first: self, second: other)
+        navigationCancellationHandler = { swap.cancel() }
+        other.navigationCancellationHandler = { swap.cancel() }
+        swap.start()
+    }
+
+    fileprivate func commitNavigation(
+        to destination: FileBrowserNavigationDestination, recordsHistory: Bool, expandsTarget: Bool,
         selecting selectionURL: URL?, updatesFolderTreeSelection: Bool,
         anchorsFolderTreeToTop: Bool
     ) {
+        let target = destination.url
+        let isArchive = destination.isArchive
         // Set before any @Published write so the folder tree's
         // `.onChange` observers see the right anchor mode.
         folderTreeScrollsToTopOnChange = anchorsFolderTreeToTop
@@ -103,6 +151,12 @@ extension FileBrowserModel {
             navigationHistory.recordNavigation(from: currentDirectory)
         }
 
+        if isBrowsingArchive != isArchive, currentDirectory == target {
+            // A replacement at the same URL won't emit a distinct watcher
+            // subscription value, so replace the watcher explicitly.
+            startWatchingDirectory(target)
+        }
+        isBrowsingArchive = isArchive
         currentDirectory = target
         if updatesFolderTreeSelection, !isArchive {
             folderTreeSelection = target
@@ -136,13 +190,12 @@ extension FileBrowserModel {
                 markFolderExpanded(target)
             }
         }
-        reload()
+        reload(preparedZipListing: destination.preparedZipListing)
     }
 
     func goBack() {
         var history = navigationHistory
         guard let previous = history.previous(from: currentDirectory) else {
-            cancelPendingNavigation()
             return
         }
         navigate(to: previous, recordsHistory: false, beforeCommit: { [weak self] in
@@ -154,7 +207,6 @@ extension FileBrowserModel {
     func goForward() {
         var history = navigationHistory
         guard let next = history.next(from: currentDirectory) else {
-            cancelPendingNavigation()
             return
         }
         navigate(to: next, recordsHistory: false, beforeCommit: { [weak self] in
@@ -167,7 +219,6 @@ extension FileBrowserModel {
         let previousDirectory = currentDirectory.standardizedFileURL
         let parent = previousDirectory.deletingLastPathComponent()
         guard parent != previousDirectory else {
-            cancelPendingNavigation()
             return
         }
         navigate(to: parent, selecting: previousDirectory)
@@ -177,23 +228,137 @@ extension FileBrowserModel {
 nonisolated struct FileBrowserNavigationDestination: Sendable {
     let url: URL
     let isArchive: Bool
+    var preparedZipListing: ZipDirectoryListing? = nil
 
-    static func validate(_ directory: URL) throws -> Self {
+    static func validate(_ directory: URL, cancellation: DirectoryLoadCancellation = DirectoryLoadCancellation(),
+                         opensParentForFiles: Bool = false) throws -> Self {
+        guard !cancellation.isCancelled else { throw CancellationError() }
         if let target = FileBrowserExternalActions.directoryURLForNavigation(directory) {
+            guard !cancellation.isCancelled else { throw CancellationError() }
             return Self(url: target, isArchive: false)
+        }
+        guard !cancellation.isCancelled else { throw CancellationError() }
+        if opensParentForFiles {
+            return try validate(directory.deletingLastPathComponent(), cancellation: cancellation)
         }
         let target = directory.standardizedFileURL
         if let location = ZipArchiveBrowser.location(for: target) {
-            let reader = try ZipArchiveReader(url: location.archiveURL)
-            let prefix = location.innerPath + "/"
-            guard location.isRoot || reader.entries.contains(where: {
-                ($0.name == location.innerPath && $0.isDirectory) || $0.name.hasPrefix(prefix)
-            }) else {
-                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: target.path])
-            }
-            return Self(url: target, isArchive: true)
+            let listing = try ZipArchiveBrowser.prepareDirectory(location, cancellation: cancellation)
+            return Self(url: target, isArchive: true, preparedZipListing: listing)
         }
         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: target.path])
+    }
+}
+private enum NavigationValidationError: LocalizedError {
+    case timedOut
+
+    var errorDescription: String? {
+        String(localized: "Folder navigation timed out. Try again when the volume is available.")
+    }
+}
+
+/// Limits actual running OS probes, keeping only the latest queued intent.
+final class NavigationValidationExecutor {
+    private var active = 0
+    private var pending: (() -> Void)?
+
+    func discardPending() { pending = nil }
+
+    func submit(cancellation: DirectoryLoadCancellation,
+                work: @escaping @Sendable () throws -> FileBrowserNavigationDestination,
+                completion: @escaping (Result<FileBrowserNavigationDestination, Error>) -> Void) {
+        guard active < 2 else {
+            pending = { [weak self] in
+                self?.submit(cancellation: cancellation, work: work, completion: completion)
+            }
+            return
+        }
+        guard !cancellation.isCancelled else { return }
+        active += 1
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result {
+                guard !cancellation.isCancelled else { throw CancellationError() }
+                return try work()
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.active -= 1
+                if !cancellation.isCancelled { completion(result) }
+                let next = self.pending
+                self.pending = nil
+                next?()
+            }
+        }
+    }
+}
+
+private final class DirectorySwap {
+    weak var first: FileBrowserModel?
+    weak var second: FileBrowserModel?
+    private var destinations: [FileBrowserNavigationDestination?] = [nil, nil]
+    private var tokens: [DirectoryLoadCancellation] = []
+    private let sourceDirectories: [URL]
+
+    init(first: FileBrowserModel, second: FileBrowserModel) {
+        self.first = first
+        self.second = second
+        sourceDirectories = [first.currentDirectory, second.currentDirectory]
+    }
+
+    func start() {
+        guard let first, let second else { return }
+        let models = [first, second]
+        let targets = [second.currentDirectory, first.currentDirectory]
+        tokens = [DirectoryLoadCancellation(), DirectoryLoadCancellation()]
+        for index in models.indices {
+            let model = models[index]
+            model.navigationCancellation = tokens[index]
+            model.navigationCompletion = { [self, weak model] result in
+                switch result {
+                case let .failure(error):
+                    cancel()
+                    model?.show(error)
+                case let .success(destination):
+                    destinations[index] = destination
+                    commitIfReady()
+                }
+            }
+            model.beginValidation(targets[index], cancellation: tokens[index],
+                                  generation: model.navigationGeneration, validate: model.navigationValidator)
+        }
+    }
+
+    func cancel() {
+        for (index, model) in [first, second].enumerated() {
+            guard let model else { continue }
+            if index < tokens.count, model.navigationCancellation === tokens[index] {
+                model.navigationCancellationHandler = nil
+                model.cancelPendingNavigation()
+            }
+        }
+        tokens.forEach { $0.cancel() }
+    }
+
+    private func commitIfReady() {
+        guard let firstDestination = destinations[0], let secondDestination = destinations[1] else { return }
+        guard let first, let second,
+              tokens.allSatisfy({ !$0.isCancelled }),
+              first.navigationCancellation === tokens[0], second.navigationCancellation === tokens[1],
+              first.currentDirectory == sourceDirectories[0], second.currentDirectory == sourceDirectories[1]
+        else { cancel(); return }
+        first.navigationCancellationHandler = nil
+        second.navigationCancellationHandler = nil
+        for model in [first, second] {
+            model.navigationCancellation = nil
+            model.navigationCompletion = nil
+            model.pendingNavigationTabID = nil
+            model.navigationTimeoutTask?.cancel()
+            model.navigationTimeoutTask = nil
+        }
+        first.commitNavigation(to: firstDestination, recordsHistory: true, expandsTarget: true,
+                               selecting: nil, updatesFolderTreeSelection: true, anchorsFolderTreeToTop: true)
+        second.commitNavigation(to: secondDestination, recordsHistory: true, expandsTarget: true,
+                                selecting: nil, updatesFolderTreeSelection: true, anchorsFolderTreeToTop: true)
     }
 }
 #endif

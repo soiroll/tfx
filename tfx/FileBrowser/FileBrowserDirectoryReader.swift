@@ -4,12 +4,8 @@ import Foundation
 enum FileBrowserDirectoryReader {
     nonisolated static func loadHeader(for directory: URL, cancellation: DirectoryLoadCancellation? = nil) -> Result<DirectoryHeader, Error> {
         do {
-            if let archiveLocation = ZipArchiveBrowser.location(for: directory) {
-                let entries = try ZipArchiveBrowser.entries(in: directory)
-                let urls = entries.map { ZipArchiveBrowser.virtualURL(archiveURL: archiveLocation.archiveURL, innerPath: $0.path) }
-                return .success(DirectoryHeader(urls: urls, availableCapacityText: "-"))
-            }
-
+            // The directory loader handles ZIP listings before calling this
+            // reader. A real directory always uses filesystem enumeration.
             // Pre-fetch every URL resource key that `FileItem.init` reads,
             // so the per-item `resourceValues(forKeys:)` call inside the
             // loader returns cached values with no extra syscall — critical

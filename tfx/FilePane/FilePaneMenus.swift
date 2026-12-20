@@ -136,7 +136,7 @@ struct FileItemContextMenu: View {
         }
         .keyboardShortcut(shortcutStore.info(.compressToZip))
 
-        if ZipArchiveBrowser.isZipArchive(item.url) {
+        if item.isZipArchive {
             Button("Extract Zip") {
                 model.extractZipArchive(item)
             }

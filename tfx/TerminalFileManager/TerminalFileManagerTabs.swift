@@ -10,6 +10,14 @@ struct FilePaneTab: Identifiable, Equatable {
         self.id = id
         self.directory = directory.standardizedFileURL
     }
+
+    static func adjacent(in tabs: [Self], activeID: ID, pendingID: ID?, delta: Int) -> Self? {
+        guard tabs.count > 1 else { return nil }
+        let index = tabs.firstIndex { $0.id == pendingID }
+            ?? tabs.firstIndex { $0.id == activeID } ?? 0
+        let offset = delta % tabs.count
+        return tabs[(index + offset + tabs.count) % tabs.count]
+    }
 }
 
 private struct PersistedFilePaneTabs: Codable {
@@ -137,12 +145,16 @@ extension TerminalFileManagerView {
         activeArea = .files
         let sourceID = activeTabID(for: paneID)
         let model = modelForPane(paneID)
+        guard sourceID != tab.id else {
+            model.cancelPendingNavigation()
+            return
+        }
         updateActiveTabDirectory(model.currentDirectory, for: paneID)
         guard let destination = tabs(for: paneID).first(where: { $0.id == tab.id }) else { return }
         let paneTabs = paneID == .left ? $leftTabs : $rightTabs
         let activeID = paneID == .left ? $leftActiveTabID : $rightActiveTabID
         let storageKey = tabStorageKey(for: paneID)
-        model.navigate(to: destination.directory, recordsHistory: false, beforeCommit: {
+        model.navigate(to: destination.directory, recordsHistory: false, pendingTabID: destination.id, beforeCommit: {
             guard activeID.wrappedValue == sourceID,
                   paneTabs.wrappedValue.contains(where: { $0.id == destination.id }) else { return false }
             activeID.wrappedValue = destination.id
@@ -187,7 +199,7 @@ extension TerminalFileManagerView {
         let storageKey = tabStorageKey(for: paneID)
         activePane = paneID
         activeArea = .files
-        model.navigate(to: nextTab.directory, recordsHistory: false, beforeCommit: {
+        model.navigate(to: nextTab.directory, recordsHistory: false, pendingTabID: nextTab.id, beforeCommit: {
             let currentTabs = tabsBinding.wrappedValue
             guard activeID.wrappedValue == closingID,
                   currentTabs.contains(where: { $0.id == nextTab.id }) else { return false }
@@ -218,11 +230,11 @@ extension TerminalFileManagerView {
 
     func selectAdjacentTab(delta: Int, in paneID: BrowserPaneID? = nil) {
         let paneID = paneID ?? activePane
-        let paneTabs = tabs(for: paneID)
-        guard paneTabs.count > 1 else { return }
-        let currentIndex = activeTabIndex(for: paneID)
-        let nextIndex = (currentIndex + delta + paneTabs.count) % paneTabs.count
-        switchToTab(paneTabs[nextIndex], in: paneID)
+        guard let tab = FilePaneTab.adjacent(
+            in: tabs(for: paneID), activeID: activeTabID(for: paneID),
+            pendingID: modelForPane(paneID).pendingNavigationTabID, delta: delta
+        ) else { return }
+        switchToTab(tab, in: paneID)
     }
 
     func updateActiveTabDirectory(_ directory: URL, for paneID: BrowserPaneID) {

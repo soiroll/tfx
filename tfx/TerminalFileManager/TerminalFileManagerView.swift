@@ -248,6 +248,11 @@ struct TerminalFileManagerView: View {
 
     private var notificationView: AnyView {
         AnyView(lifecycleView
+            .onReceive(NotificationCenter.default.publisher(for: .terminalFileManagerSetSplitVisibility)) { notification in
+                if let visible = notification.object as? Bool {
+                    setSplitViewVisible(visible)
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .terminalFileManagerSwapPanes)) { _ in
                 swapPanes()
             }

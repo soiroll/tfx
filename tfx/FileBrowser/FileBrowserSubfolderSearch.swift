@@ -15,11 +15,14 @@ enum FileBrowserSubfolderSearch {
         showsHiddenFiles: Bool,
         batchSize: Int,
         cancellation: SubfolderSearchCancellation,
+        watcherReadiness: DirectoryWatchReadiness? = nil,
         publishProgress: @escaping (SubfolderSearchProgress) -> Void,
         publishBatch: @escaping ([FileItem]) -> Void,
         publishCompletion: @escaping (Bool) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
+            guard !cancellation.isCancelled else { return }
+            watcherReadiness?.markListingStarted()
             let searchStart = PerformanceTrace.now()
             let fileManager = FileManager.default
             // Only the keys the walk itself needs. Everything a

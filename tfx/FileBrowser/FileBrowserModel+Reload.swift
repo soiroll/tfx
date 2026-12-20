@@ -2,7 +2,7 @@
 import Foundation
 
 extension FileBrowserModel {
-    func reload() {
+    func reload(preparedZipListing: ZipDirectoryListing? = nil) {
         reloadGeneration += 1
         let generation = reloadGeneration
         let directory = currentDirectory
@@ -30,6 +30,8 @@ extension FileBrowserModel {
             directory: directory,
             chunkSize: chunkSize,
             cancellation: cancellation,
+            preparedZipListing: preparedZipListing,
+            watcherReadiness: watcherReadiness,
             publishHeader: { [weak self] result in
                 self?.publishDirectoryHeader(result, generation: generation, directory: directory, cancellation: cancellation)
             },
@@ -87,7 +89,7 @@ extension FileBrowserModel {
     }
 
     private func publishDirectoryHeader(
-        _ result: Result<String, Error>,
+        _ result: Result<DirectoryLoadHeader, Error>,
         generation: Int,
         directory: URL,
         cancellation: DirectoryLoadCancellation
@@ -103,13 +105,16 @@ extension FileBrowserModel {
             }
 
             switch result {
-            case let .success(capacityText):
-                self.availableCapacityText = capacityText
+            case let .success(header):
+                self.isBrowsingArchive = header.isArchive
+                self.availableCapacityText = header.availableCapacityText
                 // Volume capacity is no longer fetched inline by
                 // `loadHeader` because the underlying `statvfs` can be slow
                 // on network volumes. Fire a deferred fetch here so the
                 // status-line "Free X" updates once the answer arrives.
-                self.fetchVolumeCapacity(for: directory, generation: generation)
+                if !header.isArchive {
+                    self.fetchVolumeCapacity(for: directory, generation: generation)
+                }
             case let .failure(error):
                 self.show(error)
                 cancellation.cancel()

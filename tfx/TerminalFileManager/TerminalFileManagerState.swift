@@ -73,6 +73,10 @@ extension TerminalFileManagerView {
 
     func setSplitViewVisible(_ isVisible: Bool) {
         guard isSplitViewVisible != isVisible else { return }
+        if !isVisible {
+            let hiddenModel = activePane == .left ? rightModel : leftModel
+            hiddenModel.cancelPendingNavigation()
+        }
         isSplitViewVisible = isVisible
         // The directory-sync side effect now lives in `onSplitViewVisibilityChange`
         // so the same behavior runs whether the flag is flipped from the toolbar,
@@ -241,15 +245,12 @@ extension TerminalFileManagerView {
     /// history on both sides so `Cmd+[` rolls back the swap.
     func swapPanes() {
         guard isSplitViewVisible else { return }
-        let leftDirectory = leftModel.currentDirectory
-        let rightDirectory = rightModel.currentDirectory
-        guard leftDirectory.standardizedFileURL != rightDirectory.standardizedFileURL else { return }
-        leftModel.navigate(to: rightDirectory)
-        rightModel.navigate(to: leftDirectory)
+        leftModel.swapDirectories(with: rightModel)
     }
 }
 
 extension Notification.Name {
+    static let terminalFileManagerSetSplitVisibility = Notification.Name("TerminalFileManager.setSplitVisibility")
     /// Posted by `ViewMenuCommands` to request a left ⇄ right pane swap.
     /// Observed by `TerminalFileManagerView`.
     static let terminalFileManagerSwapPanes = Notification.Name("TerminalFileManager.swapPanes")

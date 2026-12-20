@@ -45,6 +45,65 @@ struct ZipArchiveBrowserTests {
         return root
     }
 
+    @Test func preparedListingSurvivesArchiveRemovalAndRejectsCancelledPreparation() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("listing.zip")
+        try makeZip([("parent/file.txt", Data([1]), nil), ("empty/", Data(), nil)], at: archive)
+        let location = ZipArchiveLocation(archiveURL: archive, innerPath: "parent")
+        let prepared = try ZipArchiveBrowser.prepareDirectory(location)
+        #expect(prepared.entries.map(\.path) == ["parent/file.txt"])
+        #expect(try ZipArchiveBrowser.prepareDirectory(
+            ZipArchiveLocation(archiveURL: archive, innerPath: "empty")
+        ).entries.isEmpty)
+        #expect(throws: Error.self) {
+            try ZipArchiveBrowser.prepareDirectory(ZipArchiveLocation(archiveURL: archive, innerPath: "missing"))
+        }
+        let cancelled = DirectoryLoadCancellation()
+        cancelled.cancel()
+        #expect(throws: Error.self) {
+            try ZipArchiveBrowser.prepareDirectory(location, cancellation: cancelled)
+        }
+        try FileManager.default.removeItem(at: archive)
+        let items: [FileItem] = try await withCheckedThrowingContinuation { continuation in
+            FileBrowserDirectoryLoader.load(
+                directory: archive.appendingPathComponent("parent"), chunkSize: 100,
+                cancellation: DirectoryLoadCancellation(), preparedZipListing: prepared,
+                publishHeader: { result in
+                    if case let .failure(error) = result { continuation.resume(throwing: error) }
+                },
+                publishBatch: { items, isFinal in
+                    if isFinal { continuation.resume(returning: items) }
+                }
+            )
+        }
+        #expect(items.map(\.url.lastPathComponent) == ["file.txt"])
+    }
+
+    @Test func cachedArchiveMetadataDistinguishesPhysicalAndVirtualFiles() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("physical.zip")
+        try makeZip([], at: archive)
+        let item = FileItem(url: archive)
+        #expect(item.isZipArchive)
+        #expect(!item.isArchiveEntry)
+        let link = root.appendingPathComponent("link.zip")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: archive)
+        #expect(FileItem(url: link).isZipArchive)
+        let folder = root.appendingPathComponent("folder.zip")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        #expect(!FileItem(url: folder).isZipArchive)
+        let virtual = FileItem(zipEntry: ZipArchiveEntry(
+            path: "nested.zip", isDirectory: false, size: 0, modified: nil
+        ), archiveURL: archive)
+        #expect(virtual.isArchiveEntry)
+        #expect(!virtual.isZipArchive)
+        try FileManager.default.removeItem(at: archive)
+        #expect(item.isZipArchive)
+        #expect(!FileItem(url: archive).isZipArchive)
+    }
+
     @Test func rejectsUnsafePathsBeforeListingOrExtraction() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

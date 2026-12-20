@@ -24,6 +24,8 @@ struct FileItem: Identifiable, Hashable {
     /// directory of hundreds of items.
     let standardizedID: URL
     let isDirectory: Bool
+    let isZipArchive: Bool
+    let isArchiveEntry: Bool
     let isHidden: Bool
     let size: Int64
     let modified: Date?
@@ -124,6 +126,8 @@ struct FileItem: Identifiable, Hashable {
             && lhs.modified == rhs.modified
             && lhs.isHidden == rhs.isHidden
             && lhs.isDirectory == rhs.isDirectory
+            && lhs.isZipArchive == rhs.isZipArchive
+            && lhs.isArchiveEntry == rhs.isArchiveEntry
             && lhs.tagsValue == rhs.tagsValue
     }
 
@@ -140,8 +144,10 @@ struct FileItem: Identifiable, Hashable {
         self.url = url
         self.standardizedID = url.standardizedFileURL
 
+        isArchiveEntry = false
         let values = try? url.resourceValues(forKeys: Self.resourceKeys)
         isDirectory = Self.isDirectoryOrDirectorySymlink(url, values: values)
+        isZipArchive = !isDirectory && ZipArchiveBrowser.isZipArchive(url)
         let fileName = url.lastPathComponent
         isHidden = values?.isHidden == true || fileName.hasPrefix(".")
         size = Int64(values?.fileSize ?? 0)
@@ -194,6 +200,8 @@ struct FileItem: Identifiable, Hashable {
         self.url = virtualURL
         self.standardizedID = virtualURL.standardizedFileURL
 
+        isZipArchive = false
+        isArchiveEntry = true
         isDirectory = zipEntry.isDirectory
         isHidden = virtualURL.lastPathComponent.hasPrefix(".")
         size = zipEntry.size

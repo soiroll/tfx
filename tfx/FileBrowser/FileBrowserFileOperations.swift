@@ -241,6 +241,9 @@ enum FileBrowserFileOperations {
     }
 
     static func extractZipArchive(_ archiveURL: URL, into directory: URL) throws -> FileArchiveExtractResult? {
+        guard ZipArchiveBrowser.location(for: directory) == nil else {
+            throw ZipArchiveBrowserError.unsupportedWrite
+        }
         let baseName = (archiveURL.lastPathComponent as NSString).deletingPathExtension
         let destinationName = baseName.isEmpty ? "Archive" : baseName
         let destinationURL = FileConflictResolver.uniqueDestination(for: destinationName, in: directory)

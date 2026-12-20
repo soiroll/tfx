@@ -4,6 +4,7 @@ import Foundation
 nonisolated final class DirectoryLoadCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var isCancelledStorage = false
+    let progress = Progress()
 
     var isCancelled: Bool {
         lock.lock()
@@ -15,6 +16,7 @@ nonisolated final class DirectoryLoadCancellation: @unchecked Sendable {
         lock.lock()
         isCancelledStorage = true
         lock.unlock()
+        progress.cancel()
     }
 }
 

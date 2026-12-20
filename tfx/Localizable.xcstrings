@@ -1195,6 +1195,23 @@
         }
       }
     },
+    "Folder navigation timed out. Try again when the volume is available." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder navigation timed out. Try again when the volume is available."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダの移動がタイムアウトしました。ボリュームにアクセスできるようになってから再試行してください。"
+          }
+        }
+      }
+    },
     "FOLDERS" : {
       "extractionState" : "manual",
       "localizations" : {

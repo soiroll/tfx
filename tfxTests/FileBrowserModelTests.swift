@@ -431,7 +431,7 @@ struct FileBrowserModelTests {
         let finished = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let model = FileBrowserModel(initialDirectory: dirA)
-        model.navigationValidator = { url in
+        model.navigationValidator = { url, _ in
             if url == dirB {
                 started.signal()
                 release.wait()
@@ -529,7 +529,7 @@ struct FileBrowserModelTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let target = dir.appendingPathComponent("removed-after-validation").standardizedFileURL
         let model = FileBrowserModel(initialDirectory: dir)
-        model.navigationValidator = { _ in
+        model.navigationValidator = { _, _ in
             FileBrowserNavigationDestination(url: target, isArchive: false)
         }
         model.navigate(to: target)
@@ -541,6 +541,194 @@ struct FileBrowserModelTests {
         #expect(model.currentDirectory == target)
         #expect(model.canGoBack)
         #expect(model.isShowingError)
+    }
+
+    @Test
+    func swapCommitsBothDirectoriesOnlyAfterBothValidate() async throws {
+        let a = try Self.makeTempDir()
+        let b = try Self.makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: a)
+            try? FileManager.default.removeItem(at: b)
+        }
+        let left = FileBrowserModel(initialDirectory: a)
+        let right = FileBrowserModel(initialDirectory: b)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        right.navigationValidator = { url, token in
+            started.signal()
+            release.wait()
+            return try FileBrowserNavigationDestination.validate(url, cancellation: token)
+        }
+        left.swapDirectories(with: right)
+        #expect(await Task.detached { Self.waitForSignal(started) }.value)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(left.currentDirectory == a.standardizedFileURL)
+        #expect(right.currentDirectory == b.standardizedFileURL)
+        release.signal()
+        try await waitForNavigation(left)
+        try await waitForNavigation(right)
+        #expect(left.currentDirectory == b.standardizedFileURL)
+        #expect(right.currentDirectory == a.standardizedFileURL)
+        #expect(left.canGoBack && right.canGoBack)
+    }
+
+    @Test(arguments: [false, true])
+    func swapFailureOrSupersessionKeepsBothOriginalDirectories(supersede: Bool) async throws {
+        let a = try Self.makeTempDir()
+        let b = try Self.makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: a)
+            try? FileManager.default.removeItem(at: b)
+        }
+        let left = FileBrowserModel(initialDirectory: a)
+        let right = FileBrowserModel(initialDirectory: b)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        right.navigationValidator = { _, _ in
+            started.signal()
+            release.wait()
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        left.swapDirectories(with: right)
+        #expect(await Task.detached { Self.waitForSignal(started) }.value)
+        try await Task.sleep(for: .milliseconds(30))
+        if supersede { left.navigate(to: a) }
+        release.signal()
+        try await waitForNavigation(left)
+        try await waitForNavigation(right)
+        #expect(left.currentDirectory == a.standardizedFileURL)
+        #expect(right.currentDirectory == b.standardizedFileURL)
+        #expect(!left.canGoBack && !right.canGoBack)
+        #expect(right.isShowingError == !supersede)
+    }
+
+    @Test
+    func navigationExecutorCoalescesPendingWorkAndKeepsCancelledSlotsOccupied() async throws {
+        let executor = NavigationValidationExecutor()
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal(); release.signal() }
+        let first = DirectoryLoadCancellation()
+        let second = DirectoryLoadCancellation()
+        for token in [first, second] {
+            executor.submit(cancellation: token, work: {
+                started.signal()
+                release.wait()
+                return FileBrowserNavigationDestination(url: URL(filePath: "/"), isArchive: false)
+            }, completion: { _ in })
+        }
+        #expect(await Task.detached { Self.waitForSignal(started) && Self.waitForSignal(started) }.value)
+        first.cancel()
+        second.cancel()
+        var oldCompleted = false
+        var latestCompleted = false
+        executor.submit(cancellation: DirectoryLoadCancellation(), work: {
+            FileBrowserNavigationDestination(url: URL(filePath: "/old"), isArchive: false)
+        }, completion: { _ in oldCompleted = true })
+        executor.submit(cancellation: DirectoryLoadCancellation(), work: {
+            FileBrowserNavigationDestination(url: URL(filePath: "/latest"), isArchive: false)
+        }, completion: { _ in latestCompleted = true })
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!oldCompleted && !latestCompleted)
+        release.signal()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !latestCompleted, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(latestCompleted && !oldCompleted)
+    }
+
+    @Test
+    func noHistoryNavigationCommandsPreservePendingIntent() async throws {
+        let root = URL(filePath: "/")
+        let target = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: target) }
+        let model = FileBrowserModel(initialDirectory: root)
+        model.navigate(to: target, pendingTabID: UUID())
+        let token = model.navigationCancellation
+        let pendingID = model.pendingNavigationTabID
+        model.goUp()
+        model.goBack()
+        model.goForward()
+        #expect(model.navigationCancellation === token)
+        #expect(model.pendingNavigationTabID == pendingID)
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == target.standardizedFileURL)
+        #expect(model.pendingNavigationTabID == nil)
+    }
+
+    @Test
+    func timedOutQueuedNavigationDoesNotReleaseBlockedSlotsOrCommitLater() async throws {
+        let directory = try Self.makeTempDir()
+        let later = try Self.makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: later)
+        }
+        let model = FileBrowserModel(initialDirectory: directory)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal(); release.signal() }
+        let blocked = directory.appendingPathComponent("blocked")
+        model.navigationValidator = { url, token in
+            if url == blocked {
+                started.signal()
+                release.wait()
+            }
+            return try FileBrowserNavigationDestination.validate(url, cancellation: token)
+        }
+        model.navigate(to: blocked)
+        let firstStarted = await Task.detached { Self.waitForSignal(started) }.value
+        try #require(firstStarted)
+        model.navigate(to: blocked)
+        let secondStarted = await Task.detached { Self.waitForSignal(started) }.value
+        try #require(secondStarted)
+
+        model.navigationTimeout = 0.1
+        let pendingID = UUID()
+        model.navigate(to: later, pendingTabID: pendingID)
+        let expired = try #require(model.navigationCancellation)
+        #expect(model.pendingNavigationTabID == pendingID)
+        try await waitForNavigation(model)
+        #expect(expired.isCancelled)
+        #expect(model.pendingNavigationTabID == nil)
+        #expect(model.isShowingError)
+        #expect(model.currentDirectory == directory.standardizedFileURL)
+        #expect(!model.canGoBack)
+
+        model.navigationTimeout = 5
+        model.navigate(to: later)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(model.navigationCancellation != nil)
+        #expect(model.currentDirectory == directory.standardizedFileURL)
+        release.signal()
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == later.standardizedFileURL)
+        #expect(model.canGoBack)
+    }
+
+    @Test
+    func typedDirectoryWithoutTrailingSlashDoesNotAddHistory() async throws {
+        let directory = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = FileBrowserModel(initialDirectory: directory)
+        model.navigate(to: URL(filePath: directory.path, directoryHint: .inferFromPath))
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == directory.standardizedFileURL)
+        #expect(!model.canGoBack)
+    }
+
+    @Test
+    func adjacentTabUsesPendingIDEvenWhenTabsShareDirectory() {
+        let directory = URL(filePath: "/tmp", directoryHint: .isDirectory)
+        let tabs = [FilePaneTab(directory: directory), FilePaneTab(directory: directory), FilePaneTab(directory: directory)]
+        let first = FilePaneTab.adjacent(in: tabs, activeID: tabs[0].id, pendingID: nil, delta: 1)
+        #expect(first?.id == tabs[1].id)
+        #expect(FilePaneTab.adjacent(in: tabs, activeID: tabs[0].id, pendingID: first?.id, delta: 1)?.id == tabs[2].id)
+        #expect(FilePaneTab.adjacent(in: tabs, activeID: tabs[0].id, pendingID: first?.id, delta: -1)?.id == tabs[0].id)
     }
 
 }

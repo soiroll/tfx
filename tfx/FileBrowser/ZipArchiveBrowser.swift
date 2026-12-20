@@ -8,7 +8,12 @@ nonisolated struct ZipArchiveLocation: Hashable {
     var isRoot: Bool { innerPath.isEmpty }
 }
 
-nonisolated struct ZipArchiveEntry {
+nonisolated struct ZipDirectoryListing: Sendable {
+    let archiveURL: URL
+    let entries: [ZipArchiveEntry]
+}
+
+nonisolated struct ZipArchiveEntry: Sendable {
     let path: String
     let isDirectory: Bool
     let size: Int64
@@ -81,21 +86,45 @@ nonisolated enum ZipArchiveBrowser {
 
     static func entries(in directory: URL) throws -> [ZipArchiveEntry] {
         guard let location = location(for: directory) else { return [] }
-        let reader = try ZipArchiveReader(url: location.archiveURL)
+        return try prepareDirectory(location).entries
+    }
+
+    static func prepareDirectory(_ location: ZipArchiveLocation,
+                                 cancellation: DirectoryLoadCancellation? = nil) throws -> ZipDirectoryListing {
+        let reader = try ZipArchiveReader(url: location.archiveURL, progress: cancellation?.progress)
         let prefix = location.innerPath.isEmpty ? "" : location.innerPath + "/"
+        var foundDirectory = location.isRoot
         var entriesByPath: [String: ZipArchiveEntry] = [:]
-        for entry in reader.entries where entry.name.hasPrefix(prefix) && !isAppleDouble(entry.name) {
+        for entry in reader.entries {
+            try reader.checkDeadline(cancellation?.progress)
+            if entry.name == location.innerPath && entry.isDirectory { foundDirectory = true }
+            guard entry.name.hasPrefix(prefix) else { continue }
+            foundDirectory = true
+            guard !isAppleDouble(entry.name) else { continue }
             let remaining = entry.name.dropFirst(prefix.count)
-            guard let first = remaining.split(separator: "/").first else { continue }
+            let first = remaining.prefix(while: { $0 != "/" })
+            guard !first.isEmpty else { continue }
             let childPath = prefix + first
-            let isDirectory = entry.isDirectory || remaining.contains("/") || entriesByPath[childPath]?.isDirectory == true
+            let isDirectory = entry.isDirectory || first.endIndex != remaining.endIndex
+                || entriesByPath[childPath]?.isDirectory == true
             entriesByPath[childPath] = ZipArchiveEntry(path: childPath, isDirectory: isDirectory,
                                                        size: isDirectory ? 0 : Int64(entry.size), modified: nil)
         }
-        return entriesByPath.values.sorted {
+        guard foundDirectory else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        var comparisonsUntilCheck = 256
+        let entries = try entriesByPath.values.sorted {
+            comparisonsUntilCheck -= 1
+            if comparisonsUntilCheck == 0 {
+                try reader.checkDeadline(cancellation?.progress)
+                comparisonsUntilCheck = 256
+            }
             if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
             return $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
+        try reader.checkDeadline(cancellation?.progress)
+        return ZipDirectoryListing(archiveURL: location.archiveURL, entries: entries)
     }
 
     static func canCopyFromArchive(_ url: URL) -> Bool { location(for: url)?.innerPath.isEmpty == false }

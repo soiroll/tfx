@@ -7,7 +7,7 @@ extension FileBrowserModel {
     }
 
     var hasActiveSubfolderSearchQuery: Bool {
-        searchesSubfolders && !trimmedSearchQuery.isEmpty && ZipArchiveBrowser.location(for: currentDirectory) == nil
+        searchesSubfolders && !trimmedSearchQuery.isEmpty && !isBrowsingArchive
     }
 
     var subfolderSearchStatusText: String? {
@@ -103,6 +103,7 @@ extension FileBrowserModel {
             showsHiddenFiles: showsHiddenFiles,
             batchSize: batchSize,
             cancellation: cancellation,
+            watcherReadiness: watcherReadiness,
             publishProgress: { [weak self] progress in
                 DispatchQueue.main.async {
                     guard

@@ -154,10 +154,19 @@ final class FileBrowserModel: ObservableObject {
     var sortedDirectorySnapshot: SortedDirectorySnapshot?
     var allItemLookup: [FileItem.ID: FileItem] = [:]
     var visibleItemIndexLookup: [FileItem.ID: Int] = [:]
+    var isBrowsingArchive = false
     var navigationGeneration = 0
     var navigationCancellation: DirectoryLoadCancellation?
     var navigationCompletion: ((Result<FileBrowserNavigationDestination, Error>) -> Void)?
-    var navigationValidator: @Sendable (URL) throws -> FileBrowserNavigationDestination = FileBrowserNavigationDestination.validate
+    var navigationValidator: (@Sendable (URL, DirectoryLoadCancellation) throws -> FileBrowserNavigationDestination)?
+    var pendingNavigationTabID: UUID?
+    var navigationCancellationHandler: (() -> Void)?
+    var navigationTimeout: TimeInterval = 30
+    var navigationTimeoutTask: Task<Void, Never>?
+    let navigationExecutor = NavigationValidationExecutor()
+    var watcherCancellation: DirectoryLoadCancellation?
+    var watcherReadiness: DirectoryWatchReadiness?
+    let watcherPreparationExecutor = DirectoryWatcherPreparationExecutor()
     var watcherGeneration = 0
     var navigationHistory = FileBrowserNavigationHistory()
     var selectionAnchorItemID: FileItem.ID?
@@ -334,6 +343,8 @@ final class FileBrowserModel: ObservableObject {
 
     deinit {
         navigationCancellation?.cancel()
+        navigationTimeoutTask?.cancel()
+        watcherCancellation?.cancel()
         directoryLoadCancellation?.cancel()
         filterSortCancellation?.cancel()
         subfolderSearchCancellation?.cancel()

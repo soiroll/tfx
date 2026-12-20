@@ -49,7 +49,7 @@ extension FileBrowserModel {
     /// symlinks and Finder aliases) and the localized display
     /// name, so this is pure in-memory work.
     func seedFolderChildrenCache(for directory: URL) {
-        guard ZipArchiveBrowser.location(for: directory) == nil else { return }
+        guard !isBrowsingArchive else { return }
         let key = directory.standardizedFileURL
         // Bump the generation so an in-flight background load
         // for the same key can't overwrite this fresher listing.

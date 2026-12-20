@@ -23,7 +23,10 @@ struct ViewMenuCommands: Commands {
             Toggle("Show Preview Pane", isOn: $isPreviewVisible)
                 .keyboardShortcut(shortcutStore.info(.togglePreview))
 
-            Toggle("Split View", isOn: $isSplitViewVisible)
+            Toggle("Split View", isOn: Binding(
+                get: { isSplitViewVisible },
+                set: { NotificationCenter.default.post(name: .terminalFileManagerSetSplitVisibility, object: $0) }
+            ))
                 .keyboardShortcut(shortcutStore.info(.toggleSplit))
 
             Toggle("Built-in Terminal Pane", isOn: $isTerminalPaneVisible)

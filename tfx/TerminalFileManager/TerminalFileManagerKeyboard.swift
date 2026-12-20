@@ -135,7 +135,7 @@ extension TerminalFileManagerView {
         }
 
         if shortcutStore.info(.extractZip).matches(event) {
-            if let item = activeModel.primarySelectedItem, ZipArchiveBrowser.isZipArchive(item.url) {
+            if let item = activeModel.primarySelectedItem, item.isZipArchive {
                 activeModel.extractZipArchive(item)
                 return true
             }

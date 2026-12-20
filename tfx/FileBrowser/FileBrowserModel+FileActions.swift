@@ -203,8 +203,8 @@ extension FileBrowserModel {
     }
 
     func extractZipArchive(_ item: FileItem) {
-        guard ZipArchiveBrowser.isZipArchive(item.url) else { return }
-        guard ZipArchiveBrowser.location(for: currentDirectory) == nil else {
+        guard item.isZipArchive else { return }
+        guard !isBrowsingArchive else {
             show(ZipArchiveBrowserError.unsupportedWrite)
             return
         }

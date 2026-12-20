@@ -42,7 +42,7 @@ extension TerminalFileManagerView {
                 text: $hoverHelpText
             )
 
-            Toggle(isOn: $isSplitViewVisible) {
+            Toggle(isOn: Binding(get: { isSplitViewVisible }, set: { setSplitViewVisible($0) })) {
                 Image(systemName: "rectangle.split.2x1")
             }
             .toggleStyle(.button)

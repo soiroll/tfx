@@ -33,7 +33,7 @@ final class DirectoryWatcher {
     /// Start watching a directory whose access is handled by the caller.
     func start() {
         guard source == nil else { return }
-        let fd = open(url.path, O_EVTONLY)
+        let fd = open(url.path, O_EVTONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { return }
         start(fileDescriptor: fd)
     }
@@ -44,7 +44,7 @@ final class DirectoryWatcher {
     }
 
     /// Attach an already-open descriptor. Ownership transfers to the source.
-    func start(fileDescriptor fd: Int32) {
+    func start(fileDescriptor fd: Int32, onRegistered: (@Sendable () -> Void)? = nil) {
         guard source == nil else {
             close(fd)
             return
@@ -60,6 +60,7 @@ final class DirectoryWatcher {
         dispatchSource.setCancelHandler { [fd] in
             close(fd)
         }
+        dispatchSource.setRegistrationHandler(handler: onRegistered)
         dispatchSource.resume()
         source = dispatchSource
     }

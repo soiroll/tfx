@@ -93,7 +93,7 @@ extension FileBrowserModel {
             selectedItemIDs: selectedItemIDs,
             allItemLookup: allItemLookup
         )
-        guard !nextPreviewURLs.isEmpty, ZipArchiveBrowser.location(for: currentDirectory) != nil else {
+        guard !nextPreviewURLs.isEmpty, isBrowsingArchive else {
             if previewURLs != nextPreviewURLs {
                 previewURLs = nextPreviewURLs
             }

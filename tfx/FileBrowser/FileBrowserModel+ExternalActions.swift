@@ -5,19 +5,27 @@ extension FileBrowserModel {
     func open(_ item: FileItem) {
         if item.isDirectory {
             navigate(to: item.url)
-        } else if ZipArchiveBrowser.isZipArchive(item.url) {
+            return
+        }
+        if item.isZipArchive {
             navigate(to: item.url)
-        } else if ZipArchiveBrowser.canCopyFromArchive(item.url) {
-            do {
-                FileBrowserExternalActions.open(try ZipArchiveBrowser.materializedURL(for: item.url)) { [weak self] error in
-                    self?.show(error)
+            return
+        }
+        guard item.isArchiveEntry else {
+            FileBrowserExternalActions.open(item.url) { [weak self] error in self?.show(error) }
+            return
+        }
+        let url = item.url
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try ZipArchiveBrowser.materializedURL(for: url) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                switch result {
+                case let .success(target):
+                    FileBrowserExternalActions.open(target) { [weak self] error in self?.show(error) }
+                case let .failure(error):
+                    self.show(error)
                 }
-            } catch {
-                show(error)
-            }
-        } else {
-            FileBrowserExternalActions.open(item.url) { [weak self] error in
-                self?.show(error)
             }
         }
     }
