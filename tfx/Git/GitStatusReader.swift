@@ -68,36 +68,39 @@ enum GitStatusReader {
               trustStore.isTrusted(current), current == repository else { return nil }
         return parsePorcelainV2(data: data, root: repository.root,
                                 lookupDirectory: directory.standardizedFileURL,
-                                canonicalLookupDirectory: canonicalScope)
+                                canonicalLookupDirectory: canonicalScope, cancellation: cancellation)
     }
 
     // MARK: - Parsing
 
-    /// Split a NUL-terminated entry stream into its individual records.
+    /// Walk a NUL-terminated entry stream one record at a time.
     ///
     /// `git status --porcelain=v2 -z` terminates every record with NUL,
     /// including the four `# branch.*` header lines. Renamed/copied
     /// entries (prefix `2`) carry an extra NUL-terminated original path
-    /// immediately after the main record; the parser reattaches it
-    /// while walking the token stream.
-    nonisolated private static func parsePorcelainV2(
-        data: Data, root: URL, lookupDirectory: URL, canonicalLookupDirectory: URL
-    ) -> GitRepositoryStatus {
-        // Split on NUL. `Data.split(separator:)` keeps empty trailing
-        // chunks; that's fine — we'll skip them during iteration.
-        var tokens: [Substring] = []
-        if let text = String(data: data, encoding: .utf8) {
-            tokens = text.split(separator: "\0", omittingEmptySubsequences: false)
-        }
-
+    /// immediately after the main record, which the parser skips.
+    nonisolated static func parsePorcelainV2(
+        data: Data, root: URL, lookupDirectory: URL, canonicalLookupDirectory: URL,
+        cancellation: GitStatusCancellation? = nil
+    ) -> GitRepositoryStatus? {
+        guard cancellation?.isCancelled != true else { return nil }
+        // Validate UTF-8 once and retain only the current record while walking.
+        let text = String(data: data, encoding: .utf8) ?? ""
         var branch: String?
         var detachedSHA: String?
         var fileStatus: [String: GitFileStatus] = [:]
 
-        var index = 0
-        while index < tokens.count {
-            let token = tokens[index]
-            defer { index += 1 }
+        var remaining = text[...]
+        var skipsOriginalPath = false
+        while !remaining.isEmpty {
+            guard cancellation?.isCancelled != true else { return nil }
+            let end = remaining.firstIndex(of: "\0") ?? remaining.endIndex
+            let token = remaining[..<end]
+            remaining = end == remaining.endIndex ? "" : remaining[remaining.index(after: end)...]
+            if skipsOriginalPath {
+                skipsOriginalPath = false
+                continue
+            }
             if token.isEmpty { continue }
 
             if token.hasPrefix("# branch.head ") {
@@ -113,19 +116,19 @@ enum GitStatusReader {
                 continue
             } else if token.hasPrefix("1 ") {
                 // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-                if let entry = parseOrdinaryChange(token, root: root) {
+                if let entry = parseChange(token, root: root, fieldCount: 7) {
                     fileStatus[entry.key] = entry.status
                 }
             } else if token.hasPrefix("2 ") {
                 // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X<score>> <path>
                 // followed by an extra NUL-terminated <origPath> token.
-                let entry = parseRenameChange(token, root: root)
-                index += 1  // consume the orig-path token regardless
+                let entry = parseChange(token, root: root, fieldCount: 8)
+                skipsOriginalPath = true
                 if let entry {
                     fileStatus[entry.key] = entry.status
                 }
             } else if token.hasPrefix("u ") {
-                if let entry = parseUnmerged(token, root: root) {
+                if let entry = parseChange(token, root: root, fieldCount: 9) {
                     fileStatus[entry.key] = entry.status
                 }
             } else if token.hasPrefix("? ") {
@@ -139,6 +142,7 @@ enum GitStatusReader {
 
         // If branch.head was "(detached)", `branch` stays nil and the
         // detached-HEAD short SHA carries the display label.
+        guard cancellation?.isCancelled != true else { return nil }
         return GitRepositoryStatus(
             workTreeRoot: root,
             lookupDirectory: GitRepositoryStatus.normalize(lookupDirectory.path),
@@ -154,75 +158,26 @@ enum GitStatusReader {
         let status: GitFileStatus
     }
 
-    /// Parse `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`.
-    /// `XY` is two chars: index status + worktree status. We collapse
-    /// them into the single status displayed in the badge column.
-    nonisolated private static func parseOrdinaryChange(_ token: Substring, root: URL) -> ParsedEntry? {
-        // Drop the leading "1 " then split off the 7 fixed fields. The
-        // path is the remainder and may contain spaces, so we cannot
-        // use a plain whitespace split for the whole token.
+    /// Fixed metadata fields precede a path that can itself contain spaces.
+    nonisolated private static func parseChange(
+        _ token: Substring, root: URL, fieldCount: Int
+    ) -> ParsedEntry? {
         let body = token.dropFirst(2)
-        // Find the 8th space — fields are: XY sub mH mI mW hH hI path
-        var spacesSeen = 0
-        var pathStart: Substring.Index?
-        for index in body.indices {
-            if body[index] == " " {
-                spacesSeen += 1
-                if spacesSeen == 7 {
-                    pathStart = body.index(after: index)
-                    break
-                }
-            }
+        var path = body
+        for _ in 0..<fieldCount {
+            guard let space = path.firstIndex(of: " ") else { return nil }
+            path = path[path.index(after: space)...]
         }
-        guard let pathStart else { return nil }
-
-        let xy = body.prefix(2)
-        let path = body[pathStart...]
-        guard let status = statusFromXY(xy) else { return nil }
+        let status: GitFileStatus
+        if fieldCount == 9 {
+            status = .conflicted
+        } else if fieldCount == 8 {
+            status = statusFromXY(body.prefix(2)) ?? .renamed
+        } else {
+            guard let parsed = statusFromXY(body.prefix(2)) else { return nil }
+            status = parsed
+        }
         return ParsedEntry(key: pathKey(root: root, relative: String(path)), status: status)
-    }
-
-    /// Parse `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X<score>> <path>`.
-    /// One extra field (the rename score, e.g. `R100`) before the path.
-    nonisolated private static func parseRenameChange(_ token: Substring, root: URL) -> ParsedEntry? {
-        let body = token.dropFirst(2)
-        var spacesSeen = 0
-        var pathStart: Substring.Index?
-        for index in body.indices {
-            if body[index] == " " {
-                spacesSeen += 1
-                if spacesSeen == 8 {
-                    pathStart = body.index(after: index)
-                    break
-                }
-            }
-        }
-        guard let pathStart else { return nil }
-
-        let xy = body.prefix(2)
-        let path = body[pathStart...]
-        let status = statusFromXY(xy) ?? .renamed
-        return ParsedEntry(key: pathKey(root: root, relative: String(path)), status: status)
-    }
-
-    /// Parse `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`.
-    /// All unmerged entries collapse to `.conflicted` regardless of XY.
-    nonisolated private static func parseUnmerged(_ token: Substring, root: URL) -> ParsedEntry? {
-        let body = token.dropFirst(2)
-        var spacesSeen = 0
-        var pathStart: Substring.Index?
-        for index in body.indices {
-            if body[index] == " " {
-                spacesSeen += 1
-                if spacesSeen == 9 {
-                    pathStart = body.index(after: index)
-                    break
-                }
-            }
-        }
-        guard let pathStart else { return nil }
-        let path = body[pathStart...]
-        return ParsedEntry(key: pathKey(root: root, relative: String(path)), status: .conflicted)
     }
 
     /// Reduce the two-character XY code from porcelain=v2 into the
