@@ -140,6 +140,13 @@ extension FileBrowserModel {
         while activeFolderChildrenLoadCount < maxConcurrentFolderChildrenLoads,
               !folderChildrenLoadQueue.isEmpty {
             let key = folderChildrenLoadQueue.removeFirst()
+            if folderChildrenLoadQueue.isEmpty {
+                folderChildrenLoadQueue = []
+            } else if folderChildrenLoadQueue.startIndex >= 1_024,
+                      folderChildrenLoadQueue.startIndex >= folderChildrenLoadQueue.count {
+                // Release consumed elements even if the queue stays busy.
+                folderChildrenLoadQueue = ArraySlice(Array(folderChildrenLoadQueue))
+            }
             queuedFolderChildrenLoads.remove(key)
             activeFolderChildrenLoadCount += 1
             let generation = folderChildrenLoadGenerations[key] ?? 0

@@ -6,7 +6,7 @@ enum FileBrowserDirectoryLoader {
         directory: URL,
         chunkSize: Int,
         cancellation: DirectoryLoadCancellation,
-        publishHeader: @escaping (Result<DirectoryHeader, Error>) -> Void,
+        publishHeader: @escaping (Result<String, Error>) -> Void,
         publishBatch: @escaping ([FileItem], Bool) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -14,9 +14,8 @@ enum FileBrowserDirectoryLoader {
             if let archiveLocation = ZipArchiveBrowser.location(for: directory) {
                 do {
                     let entries = try ZipArchiveBrowser.entries(in: directory)
-                    let urls = entries.map { ZipArchiveBrowser.virtualURL(archiveURL: archiveLocation.archiveURL, innerPath: $0.path) }
                     PerformanceTrace.log("zip-directory-header", startedAt: headerStart, detail: directory.path)
-                    publishHeader(.success(DirectoryHeader(urls: urls, availableCapacityText: "-")))
+                    publishHeader(.success("-"))
 
                     let itemsStart = PerformanceTrace.now()
                     var pendingItems: [FileItem] = []
@@ -45,7 +44,7 @@ enum FileBrowserDirectoryLoader {
             let result = FileBrowserDirectoryReader.loadHeader(for: directory, cancellation: cancellation)
             PerformanceTrace.log("directory-header", startedAt: headerStart, detail: directory.path)
             guard !cancellation.isCancelled else { return }
-            publishHeader(result)
+            publishHeader(result.map(\.availableCapacityText))
 
             guard case let .success(header) = result else { return }
 

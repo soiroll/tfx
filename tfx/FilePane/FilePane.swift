@@ -163,8 +163,8 @@ struct FilePane: View {
         .onAppear {
             model.prefetchVisibleMetadata(for: visibleColumns)
         }
-        .onReceive(model.$items) { _ in
-            model.prefetchVisibleMetadata(for: visibleColumns)
+        .onReceive(model.$items) { items in
+            model.prefetchVisibleMetadata(for: visibleColumns, items: items)
         }
         .onChange(of: columnConfiguration.rawValue) {
             model.prefetchVisibleMetadata(for: visibleColumns)

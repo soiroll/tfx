@@ -2,14 +2,14 @@
 import Foundation
 
 extension FileBrowserModel {
-    func prefetchVisibleMetadata(for columns: [FileListColumn]) {
+    func prefetchVisibleMetadata(for columns: [FileListColumn], items publishedItems: [FileItem]? = nil) {
         metadataPrefetchWorkItem?.cancel()
         metadataPrefetchCancellation?.cancel()
         metadataPrefetchWorkItem = nil
         metadataPrefetchCancellation = nil
 
         guard let workItem = FileBrowserMetadataPrefetch.scheduledWorkItem(
-            items: items,
+            items: publishedItems ?? items,
             columns: columns,
             setCancellation: { [weak self] cancellation in
                 self?.metadataPrefetchCancellation = cancellation

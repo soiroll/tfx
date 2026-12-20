@@ -214,6 +214,34 @@ struct PerformanceBenchmarks {
     }
 
     @Test
+    func cachedFiltering10k() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let items = Self.syntheticItems(count: 10_000, in: dir)
+        let sorted = try #require(FileBrowserFilterSort.filteredAndSortedItems(
+            items, query: "", showsHiddenFiles: false, sortKey: .fastName,
+            sortAscending: true, cancellation: FilterSortCancellation()
+        ))
+        var fresh: [FileItem]?
+        let uncached = Self.clock.measure {
+            fresh = FileBrowserFilterSort.filteredAndSortedItems(
+                items, query: "file", showsHiddenFiles: false, sortKey: .fastName,
+                sortAscending: true, cancellation: FilterSortCancellation()
+            )
+        }
+        var reused: [FileItem]?
+        let cached = Self.clock.measure {
+            reused = FileBrowserFilterSort.filteredItems(
+                sorted, query: "file", showsHiddenFiles: true,
+                cancellation: FilterSortCancellation()
+            )
+        }
+        Self.report("filter 10k (sort each query)", uncached)
+        Self.report("filter 10k (cached sorted snapshot)", cached)
+        #expect(fresh?.map(\.id) == reused?.map(\.id))
+    }
+
+    @Test
     func csvParse100kRows() {
         let row = "alpha,beta,\"quoted, cell\",delta,42\n"
         let text = String(repeating: row, count: 100_000)

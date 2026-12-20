@@ -144,7 +144,14 @@ final class FileBrowserModel: ObservableObject {
     /// run. Main-thread only.
     var isArchiveOperationInProgress = false
 
-    var allItems: [FileItem] = []
+    var allItems: [FileItem] = [] {
+        didSet {
+            itemSourceRevision += 1
+            sortedDirectorySnapshot = nil
+        }
+    }
+    var itemSourceRevision = 0
+    var sortedDirectorySnapshot: SortedDirectorySnapshot?
     var allItemLookup: [FileItem.ID: FileItem] = [:]
     var visibleItemIndexLookup: [FileItem.ID: Int] = [:]
     var navigationHistory = FileBrowserNavigationHistory()
@@ -238,7 +245,7 @@ final class FileBrowserModel: ObservableObject {
     }
     var subfolderSearchGeneration = 0
     var folderChildrenLoadGenerations: [URL: Int] = [:]
-    var folderChildrenLoadQueue: [URL] = []
+    var folderChildrenLoadQueue: ArraySlice<URL> = []
     var queuedFolderChildrenLoads: Set<URL> = []
     var activeFolderChildrenLoadCount = 0
     let maxConcurrentFolderChildrenLoads = 4

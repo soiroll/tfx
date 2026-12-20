@@ -14,14 +14,12 @@ enum FileBrowserMetadataPrefetch {
             return nil
         }
 
+        // Bound the captured snapshot before the delayed work retains it.
+        let itemsToPrefetch = Array(items.prefix(1_000))
+
         return DispatchWorkItem {
             let cancellation = MetadataPrefetchCancellation()
             setCancellation(cancellation)
-
-            let prefetchLimit = 1_000
-            let itemsToPrefetch = items.count > prefetchLimit
-                ? Array(items.prefix(prefetchLimit))
-                : items
 
             DispatchQueue.global(qos: .utility).async {
                 let prefetchStart = PerformanceTrace.now()

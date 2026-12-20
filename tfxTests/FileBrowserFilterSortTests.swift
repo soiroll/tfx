@@ -28,6 +28,42 @@ struct FileBrowserFilterSortTests {
     }
 
     @Test
+    func filteringSortedSnapshotPreservesAllSortOrders() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let items = try [
+            Self.writeFile("alpha 10.txt", in: dir),
+            Self.writeFile("alpha 2.txt", in: dir),
+            Self.writeFile(".alpha", in: dir),
+            Self.writeFolder("alpha folder", in: dir),
+            Self.writeFile("beta.txt", in: dir)
+        ]
+        for key in [FileSortKey.fastName, .name, .size, .kind, .modified, .created] {
+            for ascending in [true, false] {
+                for hidden in [true, false] {
+                    let sorted = try #require(FileBrowserFilterSort.filteredAndSortedItems(
+                        items, query: "", showsHiddenFiles: hidden, sortKey: key,
+                        sortAscending: ascending, cancellation: FilterSortCancellation()
+                    ))
+                    let cached = FileBrowserFilterSort.filteredItems(
+                        sorted, query: "alpha", showsHiddenFiles: true,
+                        cancellation: FilterSortCancellation()
+                    )
+                    let fresh = FileBrowserFilterSort.filteredAndSortedItems(
+                        items, query: "alpha", showsHiddenFiles: hidden, sortKey: key,
+                        sortAscending: ascending, cancellation: FilterSortCancellation()
+                    )
+                    #expect(cached?.map(\.id) == fresh?.map(\.id))
+                    #expect(FileBrowserFilterSort.filteredItems(
+                        sorted, query: "", showsHiddenFiles: true,
+                        cancellation: FilterSortCancellation()
+                    )?.map(\.id) == sorted.map(\.id))
+                }
+            }
+        }
+    }
+
+    @Test
     func emptyInputReturnsEmpty() {
         let result = FileBrowserFilterSort.filteredAndSortedItems(
             [],

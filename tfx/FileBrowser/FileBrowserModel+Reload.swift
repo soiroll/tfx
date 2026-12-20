@@ -86,7 +86,7 @@ extension FileBrowserModel {
     }
 
     private func publishDirectoryHeader(
-        _ result: Result<DirectoryHeader, Error>,
+        _ result: Result<String, Error>,
         generation: Int,
         directory: URL,
         cancellation: DirectoryLoadCancellation
@@ -101,8 +101,8 @@ extension FileBrowserModel {
             }
 
             switch result {
-            case let .success(header):
-                self.availableCapacityText = header.availableCapacityText
+            case let .success(capacityText):
+                self.availableCapacityText = capacityText
                 // Volume capacity is no longer fetched inline by
                 // `loadHeader` because the underlying `statvfs` can be slow
                 // on network volumes. Fire a deferred fetch here so the

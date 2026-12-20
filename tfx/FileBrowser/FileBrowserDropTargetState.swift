@@ -3,7 +3,8 @@ import Foundation
 
 enum FileBrowserDropTargetState {
     static func isTarget(_ highlightedDirectory: URL?, matching url: URL) -> Bool {
-        highlightedDirectory?.standardizedFileURL == url.standardizedFileURL
+        guard let highlightedDirectory else { return false }
+        return highlightedDirectory.standardizedFileURL == url.standardizedFileURL
     }
 
     static func setting(_ url: URL?, current: URL?) -> URL? {

@@ -20,6 +20,54 @@ struct FileBrowserModelTests {
     }
 
     @Test
+    func sourceMutationInvalidatesSortedSnapshotEvenAtSameCount() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = FileBrowserModel(initialDirectory: dir)
+        let a = FileItem(url: dir.appendingPathComponent("a.txt"))
+        let b = FileItem(url: dir.appendingPathComponent("b.txt"))
+        model.allItems = [a]
+        model.sortedDirectorySnapshot = SortedDirectorySnapshot(
+            items: [a], indexes: [a.id: 0], sortKey: .fastName,
+            ascending: true, showsHiddenFiles: false
+        )
+        let revision = model.itemSourceRevision
+        model.allItems = [b]
+        #expect(model.sortedDirectorySnapshot == nil)
+        #expect(model.itemSourceRevision == revision + 1)
+        model.allItems.append(a)
+        #expect(model.itemSourceRevision == revision + 2)
+    }
+
+    @Test
+    func searchAndClearRestoreSortedItemsAndVisibleIndexes() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.txt").standardizedFileURL
+        let b = dir.appendingPathComponent("b.txt").standardizedFileURL
+        try Data().write(to: a)
+        try Data().write(to: b)
+        let model = FileBrowserModel(initialDirectory: dir)
+
+        func waitForItems(_ expected: [URL]) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while model.items.map(\.id) != expected, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(model.items.map(\.id) == expected)
+            #expect(model.visibleItemIndexLookup == Dictionary(uniqueKeysWithValues:
+                expected.enumerated().map { ($0.element, $0.offset) }))
+        }
+
+        try await waitForItems([a, b])
+        #expect(model.sortedDirectorySnapshot != nil)
+        model.searchText = "b.txt"
+        try await waitForItems([b])
+        model.searchText = ""
+        try await waitForItems([a, b])
+    }
+
+    @Test
     func initialStateReflectsInitialDirectory() throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
