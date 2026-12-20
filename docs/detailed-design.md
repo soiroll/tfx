@@ -237,6 +237,8 @@ While a non-preserving reload is waiting for its first batch, `isLoadingDirector
 
 Each `FileBrowserModel` owns a `DirectoryWatcher` that wraps `DispatchSource.makeFileSystemObjectSource` against the file descriptor of `currentDirectory`. The watcher fires on `.write`, `.extend`, `.delete`, `.rename`, and `.attrib`, debounces by ~250 ms, and calls `reload()` on the main queue. A Combine subscription on `$currentDirectory` in `FileBrowserModel.init` stops the previous watcher and schedules the volume check and descriptor open on a background queue. The main queue installs the descriptor only if the watcher generation is current. Stale descriptors are closed, and remote volumes and ZIP virtual directories are skipped. Watcher wiring lives in `FileBrowserModel+DirectoryWatch`.
 
+The watcher registration handler and directory enumeration share a small readiness state. If enumeration begins before the dispatch source registers, the current watcher schedules a catch-up reload. Registration before enumeration requires no additional load, and a later enumeration that starts after registration supersedes an outstanding catch-up. Navigation cancels pending watcher setup and guards catch-up reloads with the watcher generation. Watcher preparation allows two running probes per pane and retains only the latest pending request.
+
 The watcher is skipped for:
 
 - Zip-archive virtual paths (immutable).
@@ -262,9 +264,11 @@ Sorting can be driven from the toolbar's sort dropdown or by clicking a file-lis
 
 ### 8.4 Navigation
 
-`FileBrowserModel.navigate(to:…)` is the central directory navigation operation. Folder-tree clicks, file-pane activation, parent navigation, breadcrumb and typed paths, and external open requests all use it. Each pane assigns a new generation and cancellation token to each request. Validation runs independently on a concurrent background queue. Normal folders succeed when the resolved directory exists, including Finder aliases and directory symlinks. ZIP browsing validates the archive and the existence of the requested virtual directory. External file-open requests resolve a directory or use the file's parent.
+`FileBrowserModel.navigate(to:…)` is the central directory navigation operation. Folder-tree clicks, file-pane activation, parent navigation, breadcrumb and typed paths, and external open requests all use it. Each pane assigns a new generation and cancellation token to each request. Validation runs on a bounded concurrent background executor. Normal folders succeed when the resolved directory exists, including Finder aliases and directory symlinks. ZIP browsing validates the archive and the existence of the requested virtual directory, then passes an immutable child-entry snapshot to the initial directory load. Explicit reloads read the archive again. External file-open requests resolve a directory or use the file's parent.
 
-The committed directory, list and history remain usable during validation. A newer request cancels the previous token and releases its completion. The main queue accepts a result only while its generation and token remain current. Validation failure displays an error for the current request and preserves the committed directory and history. A synchronous OS call already blocked in the kernel cannot be interrupted immediately. The next request can complete independently.
+The committed archive-directory flag and each file item's archive metadata drive ZIP-related UI actions without synchronous filesystem checks. Physical ZIP activation uses the same bounded navigation executor. Opening an archive member materializes it on a background queue, and extraction still validates the archive and target directory before writing.
+
+The committed directory, list, displayed path and history remain usable during validation. A newer request cancels the previous token and releases its completion. The main queue accepts a result only while its generation and token remain current. Validation failure displays an error for the current request and preserves the committed directory and history. Each pane allows two running validations and retains only the latest queued request. A 30-second logical deadline releases an outstanding navigation reservation, including queued requests. A synchronous OS call already blocked in the kernel retains its worker slot until it returns. A second worker allows a later request to proceed while one call is blocked. ZIP parsing checks cancellation cooperatively.
 
 On success, the main queue commits the history, path, and tab state in one turn. The old directory's search, selection, drag/drop and type-ahead state are cleared and its list loading is cancelled. The new list loads incrementally. If enumeration fails after successful validation, the error is displayed while the committed directory and history are retained. Listing results and errors are guarded by their own cancellation token, reload generation and directory.
 
@@ -272,7 +276,9 @@ Pinned-folder navigation uses the same directory navigation path, but keeps the 
 
 Back and forward are handled by `goBack()` and `goForward()`. Both prepare a copy of the pane's history and replace it only on successful validation. Parent-folder navigation is handled by `goUp()` and does nothing at the root directory. Selecting the current directory also supersedes any pending request without adding history.
 
-Tabs share their pane's model and history. Tab switching and closing the active tab keep the previous tab selected until the destination validates. The commit callback checks the captured source and destination tab IDs against the current tab state before changing the active ID. Opening a new tab or hiding a pane invalidates its pending navigation. Two tabs with the same directory can still switch without a new history entry. A failed tab switch or close retains the current tab. The tab persistence format is unchanged.
+Tabs share their pane's model and history. Tab switching and closing the active tab keep the previous tab selected until the destination validates. The commit callback checks the captured source and destination tab IDs against the current tab state before changing the active ID. Consecutive previous/next tab commands use the pending tab ID as their starting point, while persistence continues to use the committed active ID. Opening a new tab or hiding a pane invalidates its pending navigation. Two tabs with the same directory can still switch without a new history entry. A failed tab switch or close retains the current tab. The tab persistence format is unchanged.
+
+Pane swapping reserves both models, validates both destinations, and commits both paths and histories in one main-queue turn. Failure, cancellation or supersession of either reservation cancels the swap before either path is changed.
 
 ### 8.5 Selection
 
@@ -581,7 +587,7 @@ Same-name conflicts are not treated as errors. They are handled through a dedica
 
 - `FileListColumnConfiguration` raw-value restoration, repair, visibility changes, and ordering.
 - `FileBrowserModel` filtering, sorting, selection, and navigation history.
-- Asynchronous navigation regressions cover superseded success and failure, reselecting the current directory, failed back navigation, invalid destinations preserving listing and selection, same-directory tab commit callbacks, and a listing failure after successful validation. The full macOS suite passed 241 tests in 26 suites on 2026-12-21.
+- Asynchronous navigation regressions cover superseded success and failure, reselecting the current directory, failed back navigation, invalid destinations preserving listing and selection, same-directory tab commit callbacks, atomic swaps, queued timeouts, pending tab IDs, watcher registration ordering, and reuse of a validated ZIP listing. The full macOS suite passed 253 tests in 27 suites on 2026-12-21.
 - Unique destination generation for same-name conflicts.
 - `PreviewKind` extension and UTType detection.
 - Markdown HTML escaping.

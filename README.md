@@ -28,6 +28,7 @@ English | [日本語](README.ja.md)
 - `..` row for parent-folder navigation
 - Backspace parent-folder navigation
 - Clickable breadcrumb path navigation
+- Asynchronous folder navigation keeps the current path and listing usable while validating the destination. Failed navigation keeps the current folder, and pane swaps commit only after both destinations validate.
 - PDF, video, Markdown, and Quick Look previews
 - Toggle between rendered and source view for Markdown, HTML, CSV, and JSON previews
 - CSV / TSV preview as a scrollable table; JSON preview as pretty-printed text

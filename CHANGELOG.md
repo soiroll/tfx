@@ -16,6 +16,9 @@ Documentation is written in English by default. `README.ja.md` is maintained as 
 
 ### Fixed
 
+- Keep the displayed path consistent with the committed directory during asynchronous navigation, including failures and cancellation.
+- Commit pane swaps only when both destinations validate and follow consecutive tab navigation requests through pending destinations.
+- Close the gap between directory enumeration and watcher registration, and reuse the validated ZIP listing for the initial load.
 - Resolve macOS filesystem aliases to physical paths before opening local Markdown images, so explicitly approved images under `/var` and `/tmp` can be rendered through the existing no-follow file reader.
 
 ## [0.10.1] - 2026-10-18
