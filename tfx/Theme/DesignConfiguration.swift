@@ -32,7 +32,7 @@ enum DesignConfigurationLoader {
     }
 
     static func configFileURL(bundleURL: URL = Bundle.main.bundleURL) -> URL {
-        bundleURL.deletingLastPathComponent()
+        PortablePaths.directory(bundleURL: bundleURL)
             .appendingPathComponent(fileName, isDirectory: false)
     }
 

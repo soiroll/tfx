@@ -306,6 +306,7 @@ private nonisolated final class PreviewCache: @unchecked Sendable {
     private let maxCount = 64
     private var cached: [(url: URL, size: UInt64)] = []
     private var totalBytes: UInt64 = 0
+    private var cacheRoot: URL?
 
     init() { atexit { PreviewCache.shared.cleanup() } }
 
@@ -313,13 +314,15 @@ private nonisolated final class PreviewCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         while totalBytes + size > maxBytes || cached.count >= maxCount {
+            guard !cached.isEmpty else { throw ZipArchiveBrowserError.limitExceeded }
             let oldest = cached[0]
             do { try FileManager.default.removeItem(at: oldest.url) }
             catch let error as CocoaError where error.code == .fileNoSuchFile { }
             cached.removeFirst()
             totalBytes -= oldest.size
         }
-        let directory = try SafeFileCopier.makePrivateDirectory(in: FileManager.default.temporaryDirectory)
+        let root = try ensureCacheRoot()
+        let directory = try SafeFileCopier.makePrivateDirectory(in: root)
         let destination = directory.appendingPathComponent(name)
         do { try write(destination) }
         catch {
@@ -331,12 +334,35 @@ private nonisolated final class PreviewCache: @unchecked Sendable {
         return destination
     }
 
+    private func ensureCacheRoot() throws -> URL {
+        if let cacheRoot { return cacheRoot }
+
+        let parent = PortablePaths.directory()
+        let root = parent.appendingPathComponent(
+            ".tfx-preview-cache-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        guard mkdir(root.path, 0o700) == 0 else {
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errno),
+                userInfo: [NSFilePathErrorKey: root.path]
+            )
+        }
+        cacheRoot = root
+        return root
+    }
+
     private func cleanup() {
         lock.lock()
         defer { lock.unlock() }
         for item in cached { try? FileManager.default.removeItem(at: item.url) }
         cached.removeAll()
         totalBytes = 0
+        if let cacheRoot {
+            try? FileManager.default.removeItem(at: cacheRoot)
+            self.cacheRoot = nil
+        }
     }
 }
 #endif

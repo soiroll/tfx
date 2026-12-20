@@ -139,6 +139,17 @@ struct ZipArchiveBrowserTests {
         let preview = try ZipArchiveBrowser.materializedURL(for: directory.appendingPathComponent("a[1].txt"))
         defer { try? FileManager.default.removeItem(at: preview.deletingLastPathComponent()) }
         #expect(try Data(contentsOf: preview) == Data([1]))
+        let cacheRoot = preview.deletingLastPathComponent().deletingLastPathComponent()
+        #expect(cacheRoot.deletingLastPathComponent() == PortablePaths.directory())
+        #expect(cacheRoot.lastPathComponent.hasPrefix(".tfx-preview-cache-"))
+        let rootPermissions = try FileManager.default.attributesOfItem(
+            atPath: cacheRoot.path
+        )[.posixPermissions] as? NSNumber
+        #expect(rootPermissions?.intValue == 0o700)
+        let entryPermissions = try FileManager.default.attributesOfItem(
+            atPath: preview.deletingLastPathComponent().path
+        )[.posixPermissions] as? NSNumber
+        #expect(entryPermissions?.intValue == 0o700)
         try makeZip([("folder/a[1].txt", Data([4]), nil)], at: archive)
         let fresh = try ZipArchiveBrowser.materializedURL(for: directory.appendingPathComponent("a[1].txt"))
         defer { try? FileManager.default.removeItem(at: fresh.deletingLastPathComponent()) }
