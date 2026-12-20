@@ -333,7 +333,7 @@ Track larger customization and extension work as separate follow-up phases.
 - `config.toml` and user command scripts are stored beside `tfx.app`. On first launch after the location change, an existing config and scripts directory under `~/Library/Application Support/tfx/` are copied beside the app if no new config exists.
 - Declarative configuration, design overrides, filetype rules, and shortcut definitions use TOML.
 - Dynamic extension behavior uses Lua.
-- Transient UI state remains in `UserDefaults`.
+- Saved UI state and ZIP preview cache files are stored beside `tfx.app`.
 
 Initial file layout:
 
@@ -347,7 +347,7 @@ Acceptance criteria:
 - The app creates its configuration file beside `tfx.app` when needed. The containing folder must be writable.
 - Missing configuration files fall back to built-in defaults.
 - Invalid TOML shows a readable error without preventing the app from launching.
-- UI state such as window frame, pane widths, and last folders remains in `UserDefaults`.
+- UI state such as window frame, pane widths, and last folders is stored in `state.plist`. Existing UI preferences are imported when this file is first created.
 
 ### Future Phase B: Color Schemes
 

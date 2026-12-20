@@ -194,10 +194,16 @@ tfx creates and reads its user configuration from:
 ```text
 /path/to/tfx/
 ├── tfx.app
-└── config.toml
+├── config.toml
+├── scripts/                 (when present)
+├── state.plist               (saved UI state)
+├── state.plist.lock          (write coordination)
+└── .tfx-preview-cache-*/     (temporary ZIP previews)
 ```
 
 The folder containing `tfx.app` must be writable. If the new configuration file is missing, tfx copies an existing `config.toml` and `scripts` from `~/Library/Application Support/tfx/`.
+
+Move the entire folder to carry your settings, pins, tabs, and layout with the app. Existing UI preferences are imported from the legacy macOS preferences when `state.plist` is first created. Git and user-command execution approvals remain in macOS user preferences. See [storage and portability](docs/configuration.md#storage-and-portability) for limitations and cache cleanup.
 
 The current configuration supports compact `[font]`, `[colors]`, `[opacity]`,
 `[shortcuts]`, `[terminal]`, `[openWith]`, `[naming]`, and `[[commands]]` blocks in `config.toml`:

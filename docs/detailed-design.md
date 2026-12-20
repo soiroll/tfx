@@ -74,7 +74,7 @@ See `docs/code-organization.md` for file naming and placement rules, and `docs/c
 | Code signature status | Security |
 | Zip archive listing and extraction | `/usr/bin/unzip` |
 | Zip archive creation | `/usr/bin/ditto` |
-| Persistence | `UserDefaults` / `@AppStorage` |
+| Persistence | `PortablePreferences` / `@PortableStorage` for UI state, `UserDefaults` for execution approvals |
 
 ## 5. Screen Design
 
@@ -147,15 +147,15 @@ the preview configuration flow.
 | --- | --- | --- |
 | `leftModel` | `@StateObject` | Left file pane model. |
 | `rightModel` | `@StateObject` | Right file pane model. |
-| `isPreviewVisible` | `@AppStorage` | Preview pane visibility. |
-| `isSplitViewVisible` | `@AppStorage` | Split-pane visibility during the current session. Startup behavior is controlled by `[startup].layout` in `config.toml`. |
-| `isFolderTreeVisible` | `@AppStorage` | Folder tree pane visibility. |
-| `activePaneRawValue` | `@AppStorage` | Active file pane. |
-| `activeAreaRawValue` | `@AppStorage` | Active keyboard target. |
-| `folderTreeWidth` | `@AppStorage` | Folder tree width. |
-| `previewWidth` | `@AppStorage` | Preview pane width. |
-| `fileNameColumnWidth` | `@AppStorage` | File name column width. |
-| `fileColumnConfigurationRaw` | `@AppStorage` | File list column configuration. |
+| `isPreviewVisible` | `@PortableStorage` | Preview pane visibility. |
+| `isSplitViewVisible` | `@PortableStorage` | Split-pane visibility during the current session. Startup behavior is controlled by `[startup].layout` in `config.toml`. |
+| `isFolderTreeVisible` | `@PortableStorage` | Folder tree pane visibility. |
+| `activePaneRawValue` | `@PortableStorage` | Active file pane. |
+| `activeAreaRawValue` | `@PortableStorage` | Active keyboard target. |
+| `folderTreeWidth` | `@PortableStorage` | Folder tree width. |
+| `previewWidth` | `@PortableStorage` | Preview pane width. |
+| `fileNameColumnWidth` | `@PortableStorage` | File name column width. |
+| `fileColumnConfigurationRaw` | `@PortableStorage` | File list column configuration. |
 
 The active model is selected from `leftModel` or `rightModel` through `activePane`. The folder tree and preview pane follow the active model.
 
@@ -199,7 +199,7 @@ Display properties include `name`, `mode`, `sizeText`, `kindText`, `modifiedText
 
 Zip archive entries are represented as `FileItem` values with virtual URLs. These rows support listing, preview, open-by-materialization, and copy-out behavior, but do not represent directly mutable file-system locations.
 
-`FileListColumnConfiguration` serializes column visibility and order to a `UserDefaults`-safe raw value. Invalid or incomplete values are repaired by filling in defaults.
+`FileListColumnConfiguration` serializes column visibility and order to a property-list-compatible raw value. Invalid or incomplete values are repaired by filling in defaults.
 
 ## 8. Processing Design
 
@@ -210,7 +210,7 @@ Zip archive entries are represented as `FileItem` values with virtual URLs. Thes
 2. `tfxApp` presents `ContentView`.
 3. On macOS, `ContentView` creates `TerminalFileManagerView`.
 4. `TerminalFileManagerView.init()` applies command-line overrides for the initial directory, startup layout (`--single` / `-1`, `--split` / `-2`, `--restore` / `-r`), preview visibility (`--preview` / `-p`, `--no-preview` / `-P`), and built-in terminal visibility (`--terminal` / `-t`, `--no-terminal` / `-T`).
-5. If no launch argument supplies an initial directory, `TerminalFileManagerView.init()` restores the last left and right directories from `UserDefaults`.
+5. If no launch argument supplies an initial directory, `TerminalFileManagerView.init()` restores the last left and right directories from `PortablePreferences`.
 6. If the restored directories no longer exist, both panes start at Home. Saved Desktop, Documents, and Downloads paths are not auto-restored at launch to avoid macOS privacy prompts before the user explicitly opens those folders.
 7. Each `FileBrowserModel` runs `reload()` and expands the current folder's ancestor chain in the folder tree. Subfolders start collapsed unless they are on that ancestor path.
 
@@ -453,7 +453,9 @@ The persisted flag `Preview.showsRawSource` applies to all eligible files in bot
 
 ## 9. Persistence
 
-### 9.1 UserDefaults Keys
+### 9.1 Portable UI State Keys
+
+`PortablePaths.directory()` resolves the parent of the app bundle. `PortablePreferences` persists the following keys in a sibling `state.plist`, importing only the listed UI keys from legacy `UserDefaults` if the file is absent. The store provides typed reads, atomic writes, and per-key observation for `@PortableStorage` bindings. Process-local reads use cached values. A sibling lock file serializes state mutations and the writer merges the changed key with disk state to retain concurrent updates to other keys. Git trust and user command approvals use the existing user-scoped `UserDefaults` stores.
 
 | Key | Meaning |
 | --- | --- |
@@ -471,16 +473,25 @@ The persisted flag `Preview.showsRawSource` applies to all eligible files in bot
 | `TerminalFileManager.folderTreeWidth` | Folder tree width. |
 | `TerminalFileManager.previewWidth` | Preview width. |
 | `TerminalFileManager.fileNameColumnWidth` | File name column width. |
+| `TerminalFileManager.fileColumnWidths` | Custom file column widths. |
 | `TerminalFileManager.fileColumnConfiguration` | Column visibility and order. |
 | `TerminalFileManager.pinnedFolders` | Pinned folder list. |
+| `TerminalFileManager.sidebarPinnedCollapsed`, `TerminalFileManager.sidebarDisksCollapsed`, `TerminalFileManager.sidebarFoldersCollapsed` | Sidebar section collapse state. |
+| `TerminalFileManager.configEditorPath` | Selected configuration editor. |
 | `Preview.showsRawSource` | Markdown / HTML preview shows raw source when true, rendered output when false. |
 | `Developer.showsPerformanceLogs` | Enables `PerformanceTrace` output from inside the running app. Honored alongside the `TFX_PERFORMANCE_LOGS=1` environment variable, which takes precedence for CI / scripted runs. |
+| `Developer.showsPaneLayoutLogs` | Enables diagnostic layout logs at startup, alongside `TFX_PANE_LAYOUT_LOGS=1`. |
+| `NSWindow Frame TerminalFileManagerWindow` | AppKit window frame descriptor. |
 
 Pinned folders are displayed in the saved array order. New pinned folders are appended. Drag reordering saves the reordered array.
 
 ### 9.2 Window State
 
-`WindowFrameAutosaver` uses AppKit's `setFrameAutosaveName(_:)` with the `TerminalFileManagerWindow` name.
+`WindowFrameAutosaver` restores the saved AppKit frame descriptor once per window and saves changes after debounced move/resize notifications and on close or termination. The startup geometry override is applied after frame restoration. SwiftUI scene restoration and AppKit frame autosave are disabled for this window.
+
+### 9.3 ZIP Preview Cache
+
+`PreviewCache` lazily creates a unique private `.tfx-preview-cache-<UUID>` directory beside the app. The cache retains the existing 64-entry and 256 MiB bounds, private extraction subdirectories, eviction and normal-exit cleanup. Failed extraction removes the partial entry. No other process's cache is adopted or evicted. After abnormal termination, the remaining directories can be removed when all tfx processes are stopped. The destination-local staging used for file mutations and the short-path local forwarding socket remain independent of this cache.
 
 ## 10. Keyboard Design
 

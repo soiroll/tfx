@@ -194,10 +194,16 @@ tfx はユーザー設定を次の場所に作成し、読み込みます。
 ```text
 /path/to/tfx/
 ├── tfx.app
-└── config.toml
+├── config.toml
+├── scripts/                 （存在する場合）
+├── state.plist               （UI の復元情報）
+├── state.plist.lock          （書き込みの排他制御）
+└── .tfx-preview-cache-*/     （ZIP プレビューの一時ファイル）
 ```
 
 `tfx.app` と同じフォルダに書き込み権限が必要です。既存の `~/Library/Application Support/tfx/` に設定がある場合、新しい設定ファイルが存在しないときに `config.toml` と `scripts` をコピーします。
+
+フォルダごと移動すると、設定、ピン留め、タブ、画面構成も持ち運べます。`state.plist` の初回作成時には既存の macOS ユーザー設定から UI の復元情報を引き継ぎます。Git とユーザーコマンドの実行承認は macOS のユーザー設定に保存されます。制限事項やキャッシュの削除については [保存先と持ち運び](docs/configuration.ja.md#保存先と持ち運び) を参照してください。
 
 現在対応している設定は、`config.toml` のコンパクトな `[font]`、`[colors]`、`[opacity]`、
 `[shortcuts]`、`[terminal]`、`[openWith]`、`[naming]`、`[[commands]]` ブロックです。

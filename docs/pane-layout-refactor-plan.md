@@ -161,7 +161,7 @@ Rules:
 - Reset to `0.5` whenever split view changes from hidden to visible.
 - Update while the user drags the file-list divider.
 - Update to the clamped effective ratio after central file-area width changes, but do not update SwiftUI state directly inside `body` layout calculation.
-- Do not store this ratio in `UserDefaults`.
+- Do not persist this ratio in the UI state file.
 
 Track the current rendered preview width and terminal height as transient layout facts when needed. These values are continuity inputs for window resizing, not user preferences.
 

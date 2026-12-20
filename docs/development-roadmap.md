@@ -12,7 +12,7 @@ Project documentation should be written in English by default. `README.md` is th
 - Allow dragging files from the file view onto folders in the folder tree.
 - Treat pinned folders as shortcuts. Only their order in the `PINNED` section can be changed.
 - Store `config.toml` and user command scripts beside `tfx.app`, allowing the app and its settings to move together.
-- Use TOML for declarative configuration, Lua for dynamic extension, and `UserDefaults` for UI state such as window size and pane widths.
+- Use TOML for declarative configuration, Lua for dynamic extension, and a sibling `state.plist` for UI state such as window size and pane widths.
 - Sandbox Lua in the initial implementation. Do not allow file mutation or external command execution.
 
 ## 1. Completed Work
@@ -129,7 +129,7 @@ Project documentation should be written in English by default. `README.md` is th
 
 ### 1.14 Performance Measurement Infrastructure
 
-- `PerformanceTrace` honors a `UserDefaults`-backed flag (`Developer.showsPerformanceLogs`) in addition to the existing `TFX_PERFORMANCE_LOGS=1` environment variable. The env var still wins so CI and scripted runs do not have to flip the in-app toggle.
+- `PerformanceTrace` honors a portable state flag (`Developer.showsPerformanceLogs`) in addition to the existing `TFX_PERFORMANCE_LOGS=1` environment variable. The env var still wins so CI and scripted runs do not have to flip the in-app toggle.
 - A `Developer` menu item is added through `DeveloperMenuCommands` and exposes a `Show Performance Logs` toggle (localized as 「パフォーマンスログを表示」 in Japanese).
 - `tfxTests/PerformanceBenchmarks.swift` adds five informational benchmarks against §3.1 scenarios: `FileItem` creation ×1k / ×5k, `loadHeader` 1k items, `filterAndSort` 1k items, `filterAndSort` 1k items + query. Timings are printed via `print` and **not** asserted — comparison is manual against rolling baselines on the same machine.
 - Benchmarks run as part of the regular test suite; a dedicated CI job was intentionally not split out. Should benchmarks become too noisy or slow, they can be moved behind a Swift Testing tag and a separate non-blocking CI job later.
@@ -194,7 +194,7 @@ Tasks:
 
 - Introduce a per-pane tab container that owns multiple `FileBrowserModel` instances and tracks the active one. First slice tracks per-pane folder tabs and reuses the existing pane model when switching.
 - Horizontal tab strip above each file pane. Click to switch; `⌘W` closes; `⌘⇧T` opens a new tab at the active folder; `⌘⇧[` / `⌘⇧]` cycles. `⌘T` remains Open Terminal.
-- Persistence: per-pane tab list (paths + active index) under new `UserDefaults` keys, following the additive policy in §3.5. First slice is implemented.
+- Persistence: per-pane tab list (paths + active index) under portable state keys, following the additive policy in §3.5. First slice is implemented.
 - Folder tree, preview, and search controls follow the active tab.
 
 Done when:
@@ -412,7 +412,7 @@ Options:
 
 Notes for whoever picks this up:
 
-- Diagnostic logging exists: set `Developer.showsPaneLayoutLogs = true` in `UserDefaults` (or `TFX_PANE_LAYOUT_LOGS=1` in the environment) to print `[tfx pane]` lines from `MainPaneSplitView.Coordinator` covering `applyContentMinSize` and `splitViewDidResizeSubviews` decisions.
+- Diagnostic logging exists: set `Developer.showsPaneLayoutLogs = true` in `state.plist` while tfx is stopped (or `TFX_PANE_LAYOUT_LOGS=1` in the environment) to print `[tfx pane]` lines from `MainPaneSplitView.Coordinator` covering `applyContentMinSize` and `splitViewDidResizeSubviews` decisions.
 - The persistence guards in `splitViewDidResizeSubviews` (Phase G-3.2c) already prevent NSSplitView's mid-layout passes from corrupting stored widths, so widening the window restores pane widths cleanly. The only remaining symptom is visual clipping while the window is below the pin.
 
 ### 2.13 Markdown Preview Extensions
@@ -507,8 +507,8 @@ Decision points:
 
 ### 3.5 Data and Configuration Migration
 
-- `UserDefaults` schema is additive: new keys ship with defaults; existing keys are never removed without an explicit migration step.
-- All persisted `UserDefaults` keys remain documented in `docs/detailed-design.md` §9.1.
+- The UI state schema is additive: new keys ship with defaults; existing keys require explicit migration before removal. Supported legacy UI preferences are imported once per sibling `state.plist` location.
+- Portable state keys are documented in `docs/detailed-design.md` §9.1. Execution approvals remain user-scoped.
 - Future TOML configuration files (§2.8) carry a top-level `version = N` field. The loader migrates older versions forward and keeps at least one prior version's migration code on hand.
 - Pinned folders, window state, and other user data are read-merge-write: never destructively rewritten on load when fields are missing.
 

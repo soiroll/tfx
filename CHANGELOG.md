@@ -8,6 +8,7 @@ Documentation is written in English by default. `README.ja.md` is maintained as 
 
 ### Changed
 
+- Store saved UI state and ZIP preview cache files beside `tfx.app`, with legacy UI preference migration and user-scoped execution approvals.
 - Reuse sorted directory snapshots for search edits and query clearing with locale-independent sort keys.
 - Reduce file-list metadata prefetch retention, folder enumeration queue overhead, and Git status parsing allocations.
 - Avoid file-pane redraws for each terminal output chunk while retaining terminal history replay.
