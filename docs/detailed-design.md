@@ -235,7 +235,7 @@ While a non-preserving reload is waiting for its first batch, `isLoadingDirector
 
 #### Auto-Refresh
 
-Each `FileBrowserModel` owns a `DirectoryWatcher` that wraps `DispatchSource.makeFileSystemObjectSource` against the file descriptor of `currentDirectory`. The watcher fires on `.write`, `.extend`, `.delete`, `.rename`, and `.attrib`, debounces by ~250 ms, and calls `reload()` on the main queue. A Combine subscription on `$currentDirectory` in `FileBrowserModel.init` swaps watchers when navigation changes the current directory. Watcher wiring lives in `FileBrowserModel+DirectoryWatch`.
+Each `FileBrowserModel` owns a `DirectoryWatcher` that wraps `DispatchSource.makeFileSystemObjectSource` against the file descriptor of `currentDirectory`. The watcher fires on `.write`, `.extend`, `.delete`, `.rename`, and `.attrib`, debounces by ~250 ms, and calls `reload()` on the main queue. A Combine subscription on `$currentDirectory` in `FileBrowserModel.init` stops the previous watcher and schedules the volume check and descriptor open on a background queue. The main queue installs the descriptor only if the watcher generation is current. Stale descriptors are closed, and remote volumes and ZIP virtual directories are skipped. Watcher wiring lives in `FileBrowserModel+DirectoryWatch`.
 
 The watcher is skipped for:
 
@@ -262,11 +262,17 @@ Sorting can be driven from the toolbar's sort dropdown or by clicking a file-lis
 
 ### 8.4 Navigation
 
-`navigate(to:recordsHistory:updatesFolderTreeSelection:)` is the central directory navigation operation. Folder-tree clicks, file-pane activation, parent navigation, and breadcrumb path clicks all use this path. Finder aliases and directory symlinks are resolved before navigation when they point to directories. When history recording is enabled, the current directory is pushed to `backStack` and `forwardStack` is cleared. Navigation stops subfolder search, clears search text, clears selection, expands ancestors in the folder tree, and reloads the target directory.
+`FileBrowserModel.navigate(to:…)` is the central directory navigation operation. Folder-tree clicks, file-pane activation, parent navigation, breadcrumb and typed paths, and external open requests all use it. Each pane assigns a new generation and cancellation token to each request. Validation runs independently on a concurrent background queue. Normal folders succeed when the resolved directory exists, including Finder aliases and directory symlinks. ZIP browsing validates the archive and the existence of the requested virtual directory. External file-open requests resolve a directory or use the file's parent.
+
+The committed directory, list and history remain usable during validation. A newer request cancels the previous token and releases its completion. The main queue accepts a result only while its generation and token remain current. Validation failure displays an error for the current request and preserves the committed directory and history. A synchronous OS call already blocked in the kernel cannot be interrupted immediately. The next request can complete independently.
+
+On success, the main queue commits the history, path, and tab state in one turn. The old directory's search, selection, drag/drop and type-ahead state are cleared and its list loading is cancelled. The new list loads incrementally. If enumeration fails after successful validation, the error is displayed while the committed directory and history are retained. Listing results and errors are guarded by their own cancellation token, reload generation and directory.
 
 Pinned-folder navigation uses the same directory navigation path, but keeps the active folder-tree selection on the pinned row. The regular folder tree still expands the matching ancestor path so the physical location is visible.
 
-Back and forward are handled by `goBack()` and `goForward()`. Parent-folder navigation is handled by `goUp()` and does nothing at the root directory.
+Back and forward are handled by `goBack()` and `goForward()`. Both prepare a copy of the pane's history and replace it only on successful validation. Parent-folder navigation is handled by `goUp()` and does nothing at the root directory. Selecting the current directory also supersedes any pending request without adding history.
+
+Tabs share their pane's model and history. Tab switching and closing the active tab keep the previous tab selected until the destination validates. The commit callback checks the captured source and destination tab IDs against the current tab state before changing the active ID. Opening a new tab or hiding a pane invalidates its pending navigation. Two tabs with the same directory can still switch without a new history entry. A failed tab switch or close retains the current tab. The tab persistence format is unchanged.
 
 ### 8.5 Selection
 
@@ -553,6 +559,8 @@ Same-name conflicts are not treated as errors. They are handled through a dedica
 - First launch shows Home in the left and right panes.
 - First launch seeds Home, Documents, and Downloads in the pinned folders section.
 - Back, forward, and parent navigation keep history and file lists consistent.
+- On a slow network share, navigate to a different directory before the first validation returns. Check that the later request can commit independently and the older result never changes the pane or opens an alert.
+- Check that a failed tab switch or close preserves the current tab, and that selecting another tab with the same directory cancels pending navigation.
 - Navigating to another folder clears search text and search-field focus.
 - Startup folder-tree expansion keeps subfolders collapsed except for the active ancestor path.
 - Pinned-folder selection remains on the pinned row while the regular tree expands the physical ancestor path.
@@ -573,6 +581,7 @@ Same-name conflicts are not treated as errors. They are handled through a dedica
 
 - `FileListColumnConfiguration` raw-value restoration, repair, visibility changes, and ordering.
 - `FileBrowserModel` filtering, sorting, selection, and navigation history.
+- Asynchronous navigation regressions cover superseded success and failure, reselecting the current directory, failed back navigation, invalid destinations preserving listing and selection, same-directory tab commit callbacks, and a listing failure after successful validation. The full macOS suite passed 241 tests in 26 suites on 2026-12-21.
 - Unique destination generation for same-name conflicts.
 - `PreviewKind` extension and UTType detection.
 - Markdown HTML escaping.
