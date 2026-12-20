@@ -38,10 +38,9 @@ struct FolderTreeRowContextMenu: View {
         Button("Open") {
             activateTree()
             model.selectFolderTree(url, in: selectionSection)
-            model.navigate(to: url)
-            if allowsExpansion {
-                model.expandFolder(url)
-            }
+            model.navigate(to: url, onSuccess: { [weak model, allowsExpansion, url] in
+                if allowsExpansion { model?.expandFolder(url) }
+            })
         }
 
         Divider()

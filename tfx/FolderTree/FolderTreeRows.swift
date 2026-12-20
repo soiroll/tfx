@@ -129,7 +129,6 @@ struct FolderTreeRow: View {
     private func handleSingleClick() {
         activateTree()
         model.selectFolderTree(url, in: selectionSection)
-        model.expandAncestors(of: url)
         model.navigate(
             to: url,
             expandsTarget: false,

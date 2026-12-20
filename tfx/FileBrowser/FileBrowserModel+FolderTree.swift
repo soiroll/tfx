@@ -63,7 +63,6 @@ extension FileBrowserModel {
             delta: delta
         ) {
             selectFolderTree(target.url, in: target.section)
-            expandAncestors(of: target.url)
             navigate(
                 to: target.url,
                 expandsTarget: false,
@@ -104,17 +103,17 @@ extension FileBrowserModel {
 
     func activateFolderTreeSelection() {
         let selectedURL = selectedFolderTreeURL.standardizedFileURL
-        guard FileBrowserExternalActions.isDirectory(selectedURL) else { return }
-        expandAncestors(of: selectedURL)
+        let section = folderTreeSelectionSection
         navigate(
             to: selectedURL,
             expandsTarget: false,
             updatesFolderTreeSelection: folderTreeSelectionSection == .tree,
-            anchorsFolderTreeToTop: folderTreeSelectionSection != .tree
+            anchorsFolderTreeToTop: section != .tree,
+            onSuccess: { [weak self] in
+                guard let self, section == .tree else { return }
+                self.toggleFolderExpansion(selectedURL)
+            }
         )
-        if folderTreeSelectionSection == .tree {
-            toggleFolderExpansion(selectedURL)
-        }
     }
 
     func visibleFolderTreeFolders(in section: FolderTreeSelectionSection) -> [URL] {

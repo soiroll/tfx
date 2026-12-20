@@ -154,6 +154,11 @@ final class FileBrowserModel: ObservableObject {
     var sortedDirectorySnapshot: SortedDirectorySnapshot?
     var allItemLookup: [FileItem.ID: FileItem] = [:]
     var visibleItemIndexLookup: [FileItem.ID: Int] = [:]
+    var navigationGeneration = 0
+    var navigationCancellation: DirectoryLoadCancellation?
+    var navigationCompletion: ((Result<FileBrowserNavigationDestination, Error>) -> Void)?
+    var navigationValidator: @Sendable (URL) throws -> FileBrowserNavigationDestination = FileBrowserNavigationDestination.validate
+    var watcherGeneration = 0
     var navigationHistory = FileBrowserNavigationHistory()
     var selectionAnchorItemID: FileItem.ID?
     var mouseRangeSelectionState: FileMouseRangeSelectionState?
@@ -325,6 +330,15 @@ final class FileBrowserModel: ObservableObject {
             self.reload()
             self.expandAncestors(of: self.currentDirectory)
         }
+    }
+
+    deinit {
+        navigationCancellation?.cancel()
+        directoryLoadCancellation?.cancel()
+        filterSortCancellation?.cancel()
+        subfolderSearchCancellation?.cancel()
+        metadataPrefetchCancellation?.cancel()
+        gitStatusCancellation?.cancel()
     }
 
     func isDropTargetDirectory(_ url: URL) -> Bool {

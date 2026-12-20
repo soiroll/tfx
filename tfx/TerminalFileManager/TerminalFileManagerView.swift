@@ -656,7 +656,7 @@ struct TerminalFileManagerView: View {
 
         activePane = .left
         activeArea = .files
-        leftModel.navigate(to: directory)
+        leftModel.navigate(to: directory, opensParentForFiles: true)
         NSApp.activate()
     }
 

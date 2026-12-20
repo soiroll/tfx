@@ -135,13 +135,28 @@ extension TerminalFileManagerView {
     func switchToTab(_ tab: FilePaneTab, in paneID: BrowserPaneID) {
         activePane = paneID
         activeArea = .files
-        setActiveTabID(tab.id, for: paneID)
-        modelForPane(paneID).navigate(to: tab.directory, recordsHistory: false)
-        persistTabs(for: paneID)
+        let sourceID = activeTabID(for: paneID)
+        let model = modelForPane(paneID)
+        updateActiveTabDirectory(model.currentDirectory, for: paneID)
+        guard let destination = tabs(for: paneID).first(where: { $0.id == tab.id }) else { return }
+        let paneTabs = paneID == .left ? $leftTabs : $rightTabs
+        let activeID = paneID == .left ? $leftActiveTabID : $rightActiveTabID
+        let storageKey = tabStorageKey(for: paneID)
+        model.navigate(to: destination.directory, recordsHistory: false, beforeCommit: {
+            guard activeID.wrappedValue == sourceID,
+                  paneTabs.wrappedValue.contains(where: { $0.id == destination.id }) else { return false }
+            activeID.wrappedValue = destination.id
+            return true
+        }, onSuccess: { [weak model] in
+            guard let model else { return }
+            Self.persistNavigationTab(directory: model.currentDirectory, tabs: paneTabs, activeID: activeID.wrappedValue, key: storageKey)
+        })
     }
 
     func openNewTab(in paneID: BrowserPaneID? = nil) {
         let paneID = paneID ?? activePane
+        modelForPane(paneID).cancelPendingNavigation()
+        updateActiveTabDirectory(modelForPane(paneID).currentDirectory, for: paneID)
         var paneTabs = tabs(for: paneID)
         let directory = modelForPane(paneID).currentDirectory
         let tab = FilePaneTab(directory: directory)
@@ -161,20 +176,41 @@ extension TerminalFileManagerView {
             return
         }
 
+        let model = modelForPane(paneID)
+        let closingID = activeTabID(for: paneID)
         let closingIndex = activeTabIndex(for: paneID)
         paneTabs.remove(at: closingIndex)
         let nextIndex = min(closingIndex, paneTabs.count - 1)
         let nextTab = paneTabs[nextIndex]
-        setTabs(paneTabs, for: paneID)
-        setActiveTabID(nextTab.id, for: paneID)
+        let tabsBinding = paneID == .left ? $leftTabs : $rightTabs
+        let activeID = paneID == .left ? $leftActiveTabID : $rightActiveTabID
+        let storageKey = tabStorageKey(for: paneID)
         activePane = paneID
         activeArea = .files
-        modelForPane(paneID).navigate(to: nextTab.directory, recordsHistory: false)
-        persistTabs(for: paneID)
+        model.navigate(to: nextTab.directory, recordsHistory: false, beforeCommit: {
+            let currentTabs = tabsBinding.wrappedValue
+            guard activeID.wrappedValue == closingID,
+                  currentTabs.contains(where: { $0.id == nextTab.id }) else { return false }
+            tabsBinding.wrappedValue = currentTabs.filter { $0.id != closingID }
+            activeID.wrappedValue = nextTab.id
+            return true
+        }, onSuccess: { [weak model] in
+            guard let model else { return }
+            Self.persistNavigationTab(directory: model.currentDirectory, tabs: tabsBinding, activeID: activeID.wrappedValue, key: storageKey)
+        })
+    }
+
+    private static func persistNavigationTab(directory: URL, tabs: Binding<[FilePaneTab]>, activeID: FilePaneTab.ID, key: String) {
+        var currentTabs = tabs.wrappedValue
+        guard let index = currentTabs.firstIndex(where: { $0.id == activeID }) else { return }
+        currentTabs[index].directory = directory.standardizedFileURL
+        tabs.wrappedValue = currentTabs
+        persistTabs(currentTabs, activeIndex: index, key: key)
     }
 
     func closeSingleTabPaneIfPossible(_ paneID: BrowserPaneID) {
         guard isSplitViewVisible else { return }
+        modelForPane(paneID).cancelPendingNavigation()
         activePane = paneID == .left ? .right : .left
         activeArea = .files
         setSplitViewVisible(false)
@@ -211,12 +247,16 @@ extension TerminalFileManagerView {
     func persistTabs(for paneID: BrowserPaneID) {
         let paneTabs = tabs(for: paneID)
         guard !paneTabs.isEmpty else { return }
+        Self.persistTabs(paneTabs, activeIndex: activeTabIndex(for: paneID), key: tabStorageKey(for: paneID))
+    }
+
+    private static func persistTabs(_ paneTabs: [FilePaneTab], activeIndex: Int, key: String) {
         let snapshot = PersistedFilePaneTabs(
             paths: paneTabs.map(\.directory.path),
-            activeIndex: activeTabIndex(for: paneID)
+            activeIndex: activeIndex
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        UserDefaults.standard.set(data, forKey: tabStorageKey(for: paneID))
+        UserDefaults.standard.set(data, forKey: key)
     }
 
     func tabStorageKey(for paneID: BrowserPaneID) -> String {

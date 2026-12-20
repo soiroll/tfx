@@ -15,19 +15,10 @@ final class AppOpenDirectoryRouter: ObservableObject {
     @Published private(set) var request: AppOpenDirectoryRequest?
 
     func open(_ urls: [URL]) {
-        guard let directory = urls.lazy.compactMap(Self.directoryURL(for:)).first else {
+        guard let url = urls.first else {
             return
         }
-
-        request = AppOpenDirectoryRequest(directory: directory)
-    }
-    private static func directoryURL(for url: URL) -> URL? {
-        let fileURL = url.isFileURL ? url : URL(fileURLWithPath: url.path)
-        if let directoryURL = FileBrowserExternalActions.directoryURLForNavigation(fileURL) {
-            return directoryURL
-        }
-
-        return fileURL.deletingLastPathComponent().standardizedFileURL
+        request = AppOpenDirectoryRequest(directory: url.isFileURL ? url : URL(fileURLWithPath: url.path))
     }
 }
 

@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import Darwin
 
 extension FileBrowserModel {
     /// Replace the current directory watcher with one targeting `url`.
@@ -9,35 +10,34 @@ extension FileBrowserModel {
     /// navigation. Zip-archive virtual paths and missing directories are
     /// skipped because there is nothing meaningful to watch.
     func startWatchingDirectory(_ url: URL) {
+        watcherGeneration += 1
+        let generation = watcherGeneration
         directoryWatcher?.stop()
         directoryWatcher = nil
 
-        guard ZipArchiveBrowser.location(for: url) == nil else { return }
-
-        // `DispatchSource.makeFileSystemObjectSource` only receives events
-        // for local file systems — the kernel does not get notifications
-        // from remote SMB / AFP / NFS servers. Skipping the watcher on
-        // network volumes avoids holding an open file descriptor that
-        // never fires, and makes the behavior explicit. Users on network
-        // shares still refresh through `⌘R` or any post-operation reload.
-        if let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey]),
-           values.volumeIsLocal == false {
-            return
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard ZipArchiveBrowser.location(for: url) == nil else { return }
+            // Remote shares do not provide reliable local vnode events.
+            if let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey]),
+               values.volumeIsLocal == false { return }
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { return }
+            let fd = Darwin.open(url.path, O_EVTONLY)
+            guard fd >= 0 else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.watcherGeneration == generation else {
+                    close(fd)
+                    return
+                }
+                let watcher = DirectoryWatcher(url: url) { [weak self] in
+                    guard let self, self.watcherGeneration == generation else { return }
+                    self.handleExternalDirectoryChange()
+                }
+                watcher.start(fileDescriptor: fd)
+                self.directoryWatcher = watcher
+            }
         }
-
-        var isDirectory: ObjCBool = false
-        guard
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-            isDirectory.boolValue
-        else {
-            return
-        }
-
-        let watcher = DirectoryWatcher(url: url) { [weak self] in
-            self?.handleExternalDirectoryChange()
-        }
-        watcher.start()
-        directoryWatcher = watcher
     }
 
     /// Reload triggered by an external file-system change.

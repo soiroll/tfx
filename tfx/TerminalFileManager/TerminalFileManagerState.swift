@@ -204,6 +204,8 @@ extension TerminalFileManagerView {
             fileSplitDragStart = nil
         } else {
             fileSplitDragStart = nil
+            let hiddenModel = activePane == .left ? rightModel : leftModel
+            hiddenModel.cancelPendingNavigation()
             return
         }
         let sourceModel = activeModel

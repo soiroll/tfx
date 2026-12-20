@@ -30,17 +30,25 @@ final class DirectoryWatcher {
         self.handler = handler
     }
 
+    /// Start watching a directory whose access is handled by the caller.
+    func start() {
+        guard source == nil else { return }
+        let fd = open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        start(fileDescriptor: fd)
+    }
+
     deinit {
         source?.cancel()
         pending?.cancel()
     }
 
-    /// Begin watching. Silently no-ops when the descriptor cannot be opened
-    /// (for example, when the directory was already removed).
-    func start() {
-        guard source == nil else { return }
-        let fd = open(url.path, O_EVTONLY)
-        guard fd >= 0 else { return }
+    /// Attach an already-open descriptor. Ownership transfers to the source.
+    func start(fileDescriptor fd: Int32) {
+        guard source == nil else {
+            close(fd)
+            return
+        }
         let dispatchSource = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: [.write, .extend, .delete, .rename, .attrib],

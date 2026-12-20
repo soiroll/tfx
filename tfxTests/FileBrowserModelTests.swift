@@ -5,7 +5,8 @@ import Testing
 
 /// Focused tests for `FileBrowserModel` mutators.
 ///
-/// Touches model state only; async reload completion isn't awaited. The
+/// Navigation tests await validation commits. Directory reload completion is
+/// awaited only where a test asserts listing behavior. The
 /// model's reload work happens on background queues and finishes after the
 /// test if it hasn't already — the model is `[weak self]` driven, so a torn
 /// down model simply drops in-flight work.
@@ -17,6 +18,18 @@ struct FileBrowserModelTests {
             .appendingPathComponent("tfx-model-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private func waitForNavigation(_ model: FileBrowserModel) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.navigationCancellation != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.navigationCancellation == nil)
+    }
+
+    private nonisolated static func waitForSignal(_ semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now() + 5) == .success
     }
 
     @Test
@@ -115,7 +128,7 @@ struct FileBrowserModelTests {
     }
 
     @Test
-    func navigateRecordsHistory() throws {
+    func navigateRecordsHistory() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()
         defer {
@@ -125,6 +138,7 @@ struct FileBrowserModelTests {
 
         let model = FileBrowserModel(initialDirectory: dirA)
         model.navigate(to: dirB)
+        try await waitForNavigation(model)
         #expect(model.currentDirectory == dirB.standardizedFileURL)
         #expect(model.canGoBack)
         #expect(!model.canGoForward)
@@ -213,7 +227,7 @@ struct FileBrowserModelTests {
     }
 
     @Test
-    func navigationCollapsesFoldersOutsideTargetPath() throws {
+    func navigationCollapsesFoldersOutsideTargetPath() async throws {
         let base = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: base) }
         let dirA = base.appendingPathComponent("a", isDirectory: true)
@@ -230,6 +244,7 @@ struct FileBrowserModelTests {
         model.markFolderExpanded(dirX)
 
         model.navigate(to: dirXY)
+        try await waitForNavigation(model)
 
         // Only the path to the new listing stays open; the subtree the
         // user had open under `a` folds away.
@@ -240,7 +255,7 @@ struct FileBrowserModelTests {
     }
 
     @Test
-    func goBackRestoresPreviousDirectory() throws {
+    func goBackRestoresPreviousDirectory() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()
         defer {
@@ -250,14 +265,16 @@ struct FileBrowserModelTests {
 
         let model = FileBrowserModel(initialDirectory: dirA)
         model.navigate(to: dirB)
+        try await waitForNavigation(model)
         model.goBack()
+        try await waitForNavigation(model)
         #expect(model.currentDirectory == dirA.standardizedFileURL)
         #expect(!model.canGoBack)
         #expect(model.canGoForward)
     }
 
     @Test
-    func goForwardReturnsToLaterDirectory() throws {
+    func goForwardReturnsToLaterDirectory() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()
         defer {
@@ -267,15 +284,18 @@ struct FileBrowserModelTests {
 
         let model = FileBrowserModel(initialDirectory: dirA)
         model.navigate(to: dirB)
+        try await waitForNavigation(model)
         model.goBack()
+        try await waitForNavigation(model)
         model.goForward()
+        try await waitForNavigation(model)
         #expect(model.currentDirectory == dirB.standardizedFileURL)
         #expect(model.canGoBack)
         #expect(!model.canGoForward)
     }
 
     @Test
-    func newNavigationClearsForwardStack() throws {
+    func newNavigationClearsForwardStack() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()
         let dirC = try Self.makeTempDir()
@@ -287,9 +307,12 @@ struct FileBrowserModelTests {
 
         let model = FileBrowserModel(initialDirectory: dirA)
         model.navigate(to: dirB)
+        try await waitForNavigation(model)
         model.goBack()
+        try await waitForNavigation(model)
         #expect(model.canGoForward)
         model.navigate(to: dirC)
+        try await waitForNavigation(model)
         #expect(!model.canGoForward)
     }
 
@@ -364,7 +387,7 @@ struct FileBrowserModelTests {
     }
 
     @Test
-    func navigateClearsSelection() throws {
+    func navigateClearsSelection() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()
         defer {
@@ -378,20 +401,147 @@ struct FileBrowserModelTests {
         model.primarySelectedItemID = dummy
 
         model.navigate(to: dirB)
+        try await waitForNavigation(model)
 
         #expect(model.selectedItemIDs.isEmpty)
         #expect(model.primarySelectedItemID == nil)
     }
 
     @Test
-    func navigateToSameDirectoryIsNoOp() throws {
+    func navigateToSameDirectoryIsNoOp() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let model = FileBrowserModel(initialDirectory: dir)
         model.navigate(to: dir)
+        try await waitForNavigation(model)
         // No history is recorded since the destination matches current.
         #expect(!model.canGoBack)
     }
+    @Test(arguments: [false, true], [false, true])
+    func newerNavigationDiscardsBlockedResult(oldFails: Bool, returnsToCurrent: Bool) async throws {
+        let dirA = try Self.makeTempDir()
+        let dirB = try Self.makeTempDir()
+        let dirC = try Self.makeTempDir()
+        defer {
+            for directory in [dirA, dirB, dirC] { try? FileManager.default.removeItem(at: directory) }
+        }
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let model = FileBrowserModel(initialDirectory: dirA)
+        model.navigationValidator = { url in
+            if url == dirB {
+                started.signal()
+                release.wait()
+                defer { finished.signal() }
+                if oldFails { throw CocoaError(.fileReadNoSuchFile) }
+                return FileBrowserNavigationDestination(url: url.standardizedFileURL, isArchive: false)
+            }
+            return try FileBrowserNavigationDestination.validate(url)
+        }
+        model.navigate(to: dirB)
+        let didStart = await Task.detached { Self.waitForSignal(started) }.value
+        #expect(didStart)
+        #expect(model.currentDirectory == dirA.standardizedFileURL)
+        #expect(!model.canGoBack)
+        let latest = returnsToCurrent ? dirA : dirC
+        model.navigate(to: latest)
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == latest.standardizedFileURL)
+        release.signal()
+        let didFinish = await Task.detached { Self.waitForSignal(finished) }.value
+        #expect(didFinish)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(model.currentDirectory == latest.standardizedFileURL)
+        #expect(!model.isShowingError)
+        #expect(model.canGoBack == !returnsToCurrent)
+        if !returnsToCurrent {
+            model.goBack()
+            try await waitForNavigation(model)
+            #expect(model.currentDirectory == dirA.standardizedFileURL)
+        }
+    }
+
+    @Test
+    func failedBackPreservesDirectoryAndHistory() async throws {
+        let dirA = try Self.makeTempDir()
+        let dirB = try Self.makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+        let model = FileBrowserModel(initialDirectory: dirA)
+        model.navigate(to: dirB)
+        try await waitForNavigation(model)
+        try FileManager.default.removeItem(at: dirA)
+        model.goBack()
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == dirB.standardizedFileURL)
+        #expect(model.canGoBack)
+        #expect(!model.canGoForward)
+        #expect(model.isShowingError)
+    }
+
+    @Test
+    func invalidDestinationKeepsListingAndSelection() async throws {
+        let directory = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("file.txt").standardizedFileURL
+        try Data().write(to: file)
+        let model = FileBrowserModel(initialDirectory: directory)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.items.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let item = try #require(model.items.first)
+        model.select(item)
+        model.navigate(to: file)
+        try await waitForNavigation(model)
+        #expect(model.currentDirectory == directory.standardizedFileURL)
+        #expect(model.items.map(\.id) == [file])
+        #expect(model.primarySelectedItemID == file)
+        #expect(!model.canGoBack)
+        #expect(model.isShowingError)
+    }
+
+    @Test
+    func sameDirectoryRunsTabCommitWithoutHistory() async throws {
+        let directory = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = FileBrowserModel(initialDirectory: directory)
+        var committed = false
+        var succeeded = false
+        model.navigate(to: directory, recordsHistory: false, beforeCommit: {
+            committed = true
+            return true
+        }, onSuccess: { succeeded = true })
+        try await waitForNavigation(model)
+        #expect(committed)
+        #expect(succeeded)
+        #expect(!model.canGoBack)
+    }
+
+    @Test
+    func committedNavigationKeepsPathWhenListingFails() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("removed-after-validation").standardizedFileURL
+        let model = FileBrowserModel(initialDirectory: dir)
+        model.navigationValidator = { _ in
+            FileBrowserNavigationDestination(url: target, isArchive: false)
+        }
+        model.navigate(to: target)
+        try await waitForNavigation(model)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !model.isShowingError, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.currentDirectory == target)
+        #expect(model.canGoBack)
+        #expect(model.isShowingError)
+    }
+
 }
 #endif

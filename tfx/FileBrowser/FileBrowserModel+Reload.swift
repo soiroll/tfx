@@ -76,6 +76,7 @@ extension FileBrowserModel {
         filterGeneration += 1
 
         if !preservingItems {
+            lastLoadedDirectory = nil
             allItems = []
             allItemLookup = [:]
             items = []
@@ -94,6 +95,7 @@ extension FileBrowserModel {
         DispatchQueue.main.async { [weak self] in
             guard
                 let self,
+                !cancellation.isCancelled,
                 self.reloadGeneration == generation,
                 self.currentDirectory.standardizedFileURL == directory.standardizedFileURL
             else {

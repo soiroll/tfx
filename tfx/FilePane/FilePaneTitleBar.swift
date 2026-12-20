@@ -131,12 +131,6 @@ struct FilePaneTitleBar: View {
         let expanded = (trimmed as NSString).expandingTildeInPath
         let url = URL(fileURLWithPath: expanded).standardizedFileURL
 
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            endEditing()
-            return
-        }
-
         activate()
         model.navigate(to: url)
         isEditing = false
