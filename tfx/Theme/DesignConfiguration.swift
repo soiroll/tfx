@@ -24,7 +24,7 @@ enum DesignConfigurationLoader {
     }
 
     static func readSource(at url: URL) throws -> String {
-        let bytes = try PreviewTextLoader.readRegularFile(url, limit: 1_048_576)
+        let bytes = try BoundedFileReader.readRegularFile(url, limit: 1_048_576)
         guard let source = String(data: bytes, encoding: .utf8) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }

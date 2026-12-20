@@ -146,7 +146,7 @@ nonisolated struct GitRepositoryIdentity: Equatable, Sendable {
             Darwin.close(fd)
             throw InvalidMetadata()
         }
-        let data = try PreviewTextLoader.readRegularDescriptor(fd, limit: 1_048_576)
+        let data = try BoundedFileReader.readRegularDescriptor(fd, limit: 1_048_576)
         addField(data, to: &digest)
         return data
     }

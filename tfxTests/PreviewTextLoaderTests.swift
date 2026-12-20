@@ -9,8 +9,8 @@ struct PreviewTextLoaderTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let bytes = Data([65, 255])
         try bytes.write(to: url)
-        #expect(try PreviewTextLoader.readRegularFile(url, limit: 2) == bytes)
-        #expect(throws: Error.self) { try PreviewTextLoader.readRegularFile(url, limit: 1) }
+        #expect(try BoundedFileReader.readRegularFile(url, limit: 2) == bytes)
+        #expect(throws: Error.self) { try BoundedFileReader.readRegularFile(url, limit: 1) }
         guard case let .success(text) = PreviewTextLoader.load(at: url) else {
             Issue.record("Small file rejected")
             return
@@ -23,7 +23,7 @@ struct PreviewTextLoaderTests {
         #expect(actualBytes == 2)
         #expect(PreviewTextLoader.tooLargeMessage(actualBytes: 8, limit: 4).contains("limit 4"))
         #expect(throws: Error.self) {
-            try PreviewTextLoader.readRegularFile(url.deletingLastPathComponent(), limit: 1024)
+            try BoundedFileReader.readRegularFile(url.deletingLastPathComponent(), limit: 1024)
         }
     }
 }

@@ -1,5 +1,4 @@
 #if os(macOS)
-import Darwin
 import Foundation
 
 /// Shared file loader for the text-based previews (raw text, JSON, CSV).
@@ -34,46 +33,13 @@ nonisolated enum PreviewTextLoader {
 
     static func load(at url: URL, limit: Int) -> Outcome {
         do {
-            let data = try readRegularFile(url, limit: limit)
+            let data = try BoundedFileReader.readRegularFile(url, limit: limit)
             return .success(String(decoding: data, as: UTF8.self))
-        } catch let error as SizeLimitExceeded {
+        } catch let error as BoundedFileReader.SizeLimitExceeded {
             return .tooLarge(actualBytes: error.size)
         } catch {
             return .success("")
         }
-    }
-
-    private struct SizeLimitExceeded: Error {
-        let size: Int64
-    }
-
-    /// Check the opened descriptor and enforce the budget even if the file grows.
-    static func readRegularFile(_ url: URL, limit: Int) throws -> Data {
-        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
-        guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
-        return try readRegularDescriptor(fd, limit: limit)
-    }
-
-    // Takes ownership of the descriptor, including on failure.
-    static func readRegularDescriptor(_ fd: Int32, limit: Int) throws -> Data {
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        guard info.st_size <= limit else { throw SizeLimitExceeded(size: info.st_size) }
-        var data = Data()
-        data.reserveCapacity(Int(info.st_size))
-        while let chunk = try file.read(upToCount: min(1 << 20, limit - data.count + 1)),
-              !chunk.isEmpty {
-            if chunk.count > limit - data.count {
-                throw SizeLimitExceeded(size: Int64(data.count + chunk.count))
-            }
-            data.append(chunk)
-        }
-        return data
     }
 
     /// User-visible label for the "too big to preview" placeholder.

@@ -35,11 +35,11 @@ struct WindowFrameAutosaver: NSViewRepresentable {
     var allowsTransparency = false
     private static let restoredWindows = NSHashTable<NSWindow>.weakObjects()
 
-    static func restoreFrameIfNeeded(on window: NSWindow, name: String) {
+    static func restoreFrameIfNeeded(on window: NSWindow, name: String, store: PortablePreferences = .shared) {
         guard !restoredWindows.contains(window) else { return }
         restoredWindows.add(window)
         _ = window.setFrameAutosaveName("")
-        if let descriptor = PortablePreferences.shared.string(forKey: "NSWindow Frame \(name)") {
+        if let descriptor = store.string(forKey: "NSWindow Frame \(name)") {
             window.setFrame(from: descriptor)
         }
     }

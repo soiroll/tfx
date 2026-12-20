@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Darwin
 import Foundation
 import SwiftUI
@@ -206,6 +207,50 @@ struct PortablePreferencesTests {
         #expect(restored.object(forKey: previewKey) as? Bool == false)
         #expect(restored.double(forKey: widthKey) == 320.5)
         #expect(restored.string(forKey: directoryKey) == "/legacy")
+    }
+
+    @Test
+    func heldLockDoesNotBlockIndefinitelyAndPendingStateRetries() throws {
+        let fixture = try fixture()
+        defer { fixture.cleanUp() }
+        let store = fixture.store()
+        let lockURL = fixture.fileURL.appendingPathExtension("lock")
+        let descriptor = open(lockURL.path, O_RDWR | O_CLOEXEC)
+        try #require(descriptor >= 0)
+        defer { close(descriptor) }
+        try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        let start = ContinuousClock.now
+        store.set(true, forKey: previewKey)
+        #expect(start.duration(to: .now) < .seconds(1))
+        #expect(store.bool(forKey: previewKey))
+        try #require(flock(descriptor, LOCK_UN) == 0)
+
+        store.set(420.5, forKey: widthKey)
+        let restored = fixture.store()
+        #expect(restored.bool(forKey: previewKey))
+        #expect(restored.double(forKey: widthKey) == 420.5)
+    }
+
+    @Test
+    func windowFrameRestoresOnceFromPortableState() throws {
+        let fixture = try fixture()
+        defer { fixture.cleanUp() }
+        let store = fixture.store()
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 400, height: 300),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let originalFrame = window.frame
+        store.set(window.frameDescriptor, forKey: frameKey)
+        window.setContentSize(NSSize(width: 250, height: 200))
+
+        WindowFrameAutosaver.restoreFrameIfNeeded(on: window, name: "TerminalFileManagerWindow", store: store)
+        #expect(window.frame.size == originalFrame.size)
+
+        window.setContentSize(NSSize(width: 300, height: 220))
+        let changedFrame = window.frame
+        WindowFrameAutosaver.restoreFrameIfNeeded(on: window, name: "TerminalFileManagerWindow", store: store)
+        #expect(window.frame == changedFrame)
     }
 
     @Test

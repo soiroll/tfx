@@ -176,7 +176,7 @@ enum MarkdownInlineHTML {
         }
         let fd = openat(directory, String(filename), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
         guard fd >= 0 else { return nil }
-        return try? PreviewTextLoader.readRegularDescriptor(fd, limit: limit)
+        return try? BoundedFileReader.readRegularDescriptor(fd, limit: limit)
     }
 
     private static func physicalPath(of url: URL) -> String? {

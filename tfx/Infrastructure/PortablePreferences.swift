@@ -1,9 +1,7 @@
 #if os(macOS)
-import Combine
 import CoreFoundation
 import Darwin
 import Foundation
-import SwiftUI
 
 /// Per-copy UI state stored beside the application bundle. The cached
 /// values are safe to read from rendering and diagnostic code on any thread.
@@ -13,6 +11,7 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
     )
 
     static let didChange = Notification.Name("PortablePreferences.didChange")
+    private static let maxStateBytes = 50 * 1024 * 1024
     private let fileURL: URL
     private let lock = NSLock()
     private var values: [String: Value] = [:]
@@ -213,7 +212,7 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
         let descriptor = open(fileURL.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)
         if descriptor < 0 && errno == ENOENT { return nil }
         guard descriptor >= 0 else { throw Self.posixError() }
-        let data = try PreviewTextLoader.readRegularDescriptor(descriptor, limit: Int(PreviewTextLoader.maxBytes))
+        let data = try BoundedFileReader.readRegularDescriptor(descriptor, limit: Self.maxStateBytes)
         guard let objects = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
             throw CocoaError(.propertyListReadCorrupt)
         }
@@ -258,7 +257,7 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
         let data = try PropertyListSerialization.data(
             fromPropertyList: state.mapValues(\.object), format: .binary, options: 0
         )
-        guard data.count <= PreviewTextLoader.maxBytes else {
+        guard data.count <= Self.maxStateBytes else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Portable UI state exceeds the file size limit."])
         }
         // mkstemp creates the sibling file with private permissions.
@@ -291,40 +290,4 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
     }
 }
 
-/// Re-renders the SwiftUI consumer when its key changes, including writes
-/// made by other views, menu commands and direct calls to the shared store.
-private final class PortableStorageObservation: ObservableObject {
-    private var subscription: AnyCancellable?
-
-    init(store: PortablePreferences, key: String) {
-        subscription = NotificationCenter.default.publisher(for: PortablePreferences.didChange)
-            .filter { ($0.object as? PortablePreferences) === store && $0.userInfo?["key"] as? String == key }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-    }
-}
-
-@propertyWrapper
-struct PortableStorage<Value>: DynamicProperty {
-    private let key: String
-    private let defaultValue: Value
-    private let store: PortablePreferences
-    @ObservedObject private var observation: PortableStorageObservation
-
-    init(wrappedValue: Value, _ key: String, store: PortablePreferences = .shared) {
-        self.key = key
-        self.defaultValue = wrappedValue
-        self.store = store
-        self.observation = PortableStorageObservation(store: store, key: key)
-    }
-
-    var wrappedValue: Value {
-        get { store.object(forKey: key) as? Value ?? defaultValue }
-        nonmutating set { store.set(newValue, forKey: key) }
-    }
-
-    var projectedValue: Binding<Value> {
-        Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
-    }
-}
 #endif

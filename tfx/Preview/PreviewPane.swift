@@ -125,7 +125,7 @@ struct PreviewPane: View {
         var found: Set<URL> = []
         for url in targets {
             let hasExternalImage = await Task.detached(priority: .utility) { () -> Bool in
-                guard let data = try? PreviewTextLoader.readRegularFile(url, limit: MarkdownHTMLRenderer.maxDocumentBytes) else { return false }
+                guard let data = try? BoundedFileReader.readRegularFile(url, limit: MarkdownHTMLRenderer.maxDocumentBytes) else { return false }
                 let markdown = String(decoding: data, as: UTF8.self)
                 return MarkdownInlineHTML.containsExternalImageReference(in: markdown, baseDirectory: url.deletingLastPathComponent())
             }.value
