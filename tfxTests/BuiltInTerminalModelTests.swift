@@ -104,35 +104,52 @@ struct BuiltInTerminalModelTests {
     }
 
     @Test
-    func insertPathsCopiesQuotedArgumentsWithoutEditingCommand() {
-        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        model.commandText = "cat"
+    func insertPathsTypesQuotedArgumentsWithoutSubmitting() async throws {
+        let model = BuiltInTerminalModel(
+            currentDirectory: URL(fileURLWithPath: "/tmp"),
+            shellPath: "/bin/sh"
+        )
+        defer { model.close() }
+        model.open()
+        model.sendText("printf 'ready-drop-test\\n'; IFS= read -r value; printf 'received:<%s>\\n' \"$value\"\n")
+        for _ in 0..<50 where !model.transcript.contains("ready-drop-test\n") {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.transcript.contains("ready-drop-test\n"))
 
-        model.insertPaths([
+        let paths = [
             URL(fileURLWithPath: "/tmp/a file.txt"),
             URL(fileURLWithPath: "/tmp/it's.txt")
-        ], pasteboard: pasteboard)
+        ]
+        let clipboardGeneration = NSPasteboard.general.changeCount
+        model.insertPaths(paths)
 
-        #expect(model.commandText == "cat")
-        #expect(model.pathDropStatus == .copied)
-        #expect(pasteboard.string(forType: .string) == "'/tmp/a file.txt' '/tmp/it'\\''s.txt'")
+        #expect(model.pathDropStatus == .inserted)
+        #expect(NSPasteboard.general.changeCount == clipboardGeneration)
+        let expected = "received:<'/tmp/a file.txt' '/tmp/it'\\''s.txt'>"
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!model.transcript.contains(expected))
+        model.sendText("\n")
+        for _ in 0..<50 where !model.transcript.contains(expected) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.transcript.contains(expected))
+        model.commandText = "exit"
+        model.submitCommand()
     }
 
     @Test(arguments: ["\0", "\n", "\r", "\t", "\u{1B}", "\u{7F}", "\u{85}"])
     func rejectsBatchContainingControlCharacter(control: String) {
         let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        pasteboard.setString("existing clipboard", forType: .string)
+        let clipboardGeneration = NSPasteboard.general.changeCount
         model.insertPaths([
             URL(fileURLWithPath: "/tmp/safe"),
             URL(fileURLWithPath: "/tmp/unsafe\(control)name")
-        ], pasteboard: pasteboard)
+        ])
 
         #expect(model.pathDropStatus == .invalid)
-        #expect(pasteboard.string(forType: .string) == "existing clipboard")
+        #expect(!model.isRunning)
+        #expect(NSPasteboard.general.changeCount == clipboardGeneration)
     }
 
     @Test(arguments: [5_100, 10_500])
@@ -234,8 +251,8 @@ struct BuiltInTerminalModelTests {
         model.submitCommand()
     }
 
-    @Test(arguments: [false, true])
-    func droppedPathsAndCommandsDoNotWriteToRunningPTY(isCommand: Bool) async throws {
+    @Test
+    func droppedCommandDoesNotWriteToRunningPTY() async throws {
         let model = BuiltInTerminalModel(
             currentDirectory: URL(fileURLWithPath: "/tmp"),
             shellPath: "/bin/sh"
@@ -250,21 +267,15 @@ struct BuiltInTerminalModelTests {
         }
 
         let argument = URL(fileURLWithPath: "/tmp/a file.txt")
-        if isCommand {
-            model.copyDroppedCommand([URL(fileURLWithPath: "/tmp/program"), argument], pasteboard: pasteboard)
-            #expect(model.pathDropStatus == .commandCopied)
-        } else {
-            model.insertPaths([argument], pasteboard: pasteboard)
-            #expect(model.pathDropStatus == .copied)
-        }
+        model.copyDroppedCommand([URL(fileURLWithPath: "/tmp/program"), argument], pasteboard: pasteboard)
+        #expect(model.pathDropStatus == .commandCopied)
         model.sendText("explicit-input\n")
 
         for _ in 0..<50 where !model.transcript.contains("received:explicit-input") {
             try await Task.sleep(for: .milliseconds(50))
         }
 
-        let expected = isCommand ? "'/tmp/program' '/tmp/a file.txt'" : "'/tmp/a file.txt'"
-        #expect(pasteboard.string(forType: .string) == expected)
+        #expect(pasteboard.string(forType: .string) == "'/tmp/program' '/tmp/a file.txt'")
         #expect(!model.transcript.contains("/tmp/a file.txt"))
         #expect(model.transcript.contains("received:explicit-input"))
         model.commandText = "exit"

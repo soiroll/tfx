@@ -67,9 +67,10 @@ final class BuiltInTerminalModel: ObservableObject {
     }
 
     enum PathDropStatus: Equatable {
-        case copied
+        case inserted
         case commandCopied
         case invalid
+        case insertFailed
         case copyFailed
     }
 
@@ -296,24 +297,30 @@ final class BuiltInTerminalModel: ObservableObject {
         return true
     }
 
-    /// A running foreground process and the shell's editing mode
-    /// cannot be reliably identified from PTY output. Copy the entire
-    /// batch for an explicit paste, with no writes to the PTY.
-    func insertPaths(_ urls: [URL], pasteboard: NSPasteboard = .general) {
-        copyDropPaths(urls, status: .copied, pasteboard: pasteboard)
+    /// Insert validated, shell-quoted paths at the terminal's current
+    /// input position. No line ending is appended, so the user controls
+    /// when the command is submitted.
+    func insertPaths(_ urls: [URL]) {
+        guard let arguments = Self.quotedDropPaths(urls) else {
+            pathDropStatus = .invalid
+            return
+        }
+        open()
+        guard writeInput(arguments) else {
+            pathDropStatus = .insertFailed
+            return
+        }
+        recordTerminalInput(arguments)
+        pathDropStatus = .inserted
     }
 
     func copyDroppedCommand(_ urls: [URL], pasteboard: NSPasteboard = .general) {
-        copyDropPaths(urls, status: .commandCopied, pasteboard: pasteboard)
-    }
-
-    private func copyDropPaths(_ urls: [URL], status: PathDropStatus, pasteboard: NSPasteboard) {
         guard let arguments = Self.quotedDropPaths(urls) else {
             pathDropStatus = .invalid
             return
         }
         pasteboard.clearContents()
-        pathDropStatus = pasteboard.setString(arguments, forType: .string) ? status : .copyFailed
+        pathDropStatus = pasteboard.setString(arguments, forType: .string) ? .commandCopied : .copyFailed
     }
 
     nonisolated static func quotedDropPaths(_ urls: [URL]) -> String? {

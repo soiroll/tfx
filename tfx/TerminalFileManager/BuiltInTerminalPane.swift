@@ -117,12 +117,14 @@ struct BuiltInTerminalPane: View {
     private func pathDropStatus(_ status: BuiltInTerminalModel.PathDropStatus) -> some View {
         let message: LocalizedStringKey
         switch status {
-        case .copied:
-            message = "Paths copied. Paste to insert."
+        case .inserted:
+            message = "Paths inserted into terminal."
         case .commandCopied:
             message = "Command copied. Paste and run manually."
         case .invalid:
             message = "Drop rejected: invalid file paths."
+        case .insertFailed:
+            message = "Could not insert file paths."
         case .copyFailed:
             message = "Could not copy file paths."
         }
