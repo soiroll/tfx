@@ -54,7 +54,7 @@ struct FilePaneTitleBar: View {
                         }
                     }
             } else {
-                Text(pathInput)
+                Text(currentPathString)
                     .font(design.fonts.swiftUIFont(for: .paneTitle))
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -77,14 +77,6 @@ struct FilePaneTitleBar: View {
                 endEditing()
             }
         }
-        .onAppear {
-            updateDisplayedPath()
-        }
-        .onChange(of: model.currentDirectory) {
-            if !isEditing {
-                updateDisplayedPath()
-            }
-        }
     }
 
     private func beginEditing() {
@@ -99,15 +91,6 @@ struct FilePaneTitleBar: View {
         pathInput = currentPathString
         isEditing = false
         isPathFieldFocused = false
-    }
-
-    private func updateDisplayedPath() {
-        let path = currentPathString
-        Task { @MainActor in
-            await Task.yield()
-            guard !isEditing, pathInput != path else { return }
-            pathInput = path
-        }
     }
 
     private var currentPathString: String {
@@ -129,12 +112,11 @@ struct FilePaneTitleBar: View {
     private func commitPathInput() {
         let trimmed = pathInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let expanded = (trimmed as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded).standardizedFileURL
+        let url = URL(filePath: expanded, directoryHint: .inferFromPath)
 
         activate()
         model.navigate(to: url)
-        isEditing = false
-        isPathFieldFocused = false
+        endEditing()
     }
 }
 #endif

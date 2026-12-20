@@ -33,11 +33,10 @@ enum FileBrowserExternalActions {
         }
 
         let values = try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey])
-        if values?.isSymbolicLink == true {
-            return fileURL.resolvingSymlinksInPath().standardizedFileURL
-        }
-
-        return fileURL.standardizedFileURL
+        let resolved = values?.isSymbolicLink == true ? fileURL.resolvingSymlinksInPath() : fileURL
+        // A typed path may have an unknown directory hint. Normalize it
+        // after validation so the same directory has the same URL identity.
+        return URL(filePath: resolved.path, directoryHint: .isDirectory).standardizedFileURL
     }
 
     nonisolated static func resolvedAliasURL(for url: URL) -> URL? {

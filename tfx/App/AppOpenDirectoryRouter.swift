@@ -18,7 +18,7 @@ final class AppOpenDirectoryRouter: ObservableObject {
         guard let url = urls.first else {
             return
         }
-        request = AppOpenDirectoryRequest(directory: url.isFileURL ? url : URL(fileURLWithPath: url.path))
+        request = AppOpenDirectoryRequest(directory: url.isFileURL ? url : URL(filePath: url.path, directoryHint: .inferFromPath))
     }
 }
 
