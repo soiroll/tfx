@@ -521,6 +521,12 @@ The proactive measurement infrastructure shipped in §1.14. This section is the 
 - For repeatable scenarios, add a corresponding benchmark to `tfxTests/PerformanceBenchmarks.swift`.
 - Land the fix with a regression test where feasible.
 
+The directory-search benchmark compares a fresh filter-and-sort pass with filtering an existing sorted snapshot across 10,000 items. Both paths must produce identical IDs in the same order. The snapshot is available for the five locale-independent sort keys. Natural name sorting retains its locale-sensitive comparison and is measured separately.
+
+On 2026-12-21, the local Apple Silicon Debug test run measured 14.6 ms for fresh filter-and-sort and 8.5 ms for cached filtering (about 42% less elapsed time). The benchmark isolates in-memory filtering and sorting, excluding filesystem reads and SwiftUI updates. The full suite passed 236 tests across 26 suites.
+
+Remaining performance work requires interactive profiling against the §3.1 targets, especially first paint on large local and network directories, sustained terminal output, and expanded folder trees. Moving folder-tree cache seeding off the main thread also requires ensuring that evicted and recreated cache entries cannot reuse an in-flight enumeration generation.
+
 ## 5. Documentation Work
 
 Tasks:

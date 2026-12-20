@@ -4,6 +4,20 @@ This file records notable changes to `tfx`.
 
 Documentation is written in English by default. `README.ja.md` is maintained as the Japanese README.
 
+## [Unreleased]
+
+### Changed
+
+- Reuse sorted directory snapshots for search edits and query clearing with locale-independent sort keys.
+- Reduce file-list metadata prefetch retention, folder enumeration queue overhead, and Git status parsing allocations.
+- Avoid file-pane redraws for each terminal output chunk while retaining terminal history replay.
+- Apply the Markdown rendering size limit before loading the file and reduce repeated preview classification work.
+- Read `config.toml` once per live reload event and share the validated source between configuration stores.
+
+### Fixed
+
+- Resolve macOS filesystem aliases to physical paths before opening local Markdown images, so explicitly approved images under `/var` and `/tmp` can be rendered through the existing no-follow file reader.
+
 ## [0.10.1] - 2026-10-18
 
 Lets the built-in terminal hand folders back to the tfx that owns it.

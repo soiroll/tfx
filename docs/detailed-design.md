@@ -256,6 +256,8 @@ Rules:
 - Directories are sorted before files.
 - Ties fall back to name comparison.
 
+For locale-independent sort keys, the model retains one completed empty-query snapshot of the sorted items and their visible indexes. Search edits filter that order in linear time. Clearing a query reuses the snapshot, including its indexes. A source revision invalidates the snapshot whenever `allItems` changes, and publication checks the revision and filter generation. Hidden-file visibility, sort key, and direction must match. Natural name sorting continues to use the current locale on each sort.
+
 Sorting can be driven from the toolbar's sort dropdown or by clicking a file-list column header. `FilePaneHeaderRow` toggles `sortKey` / `sortAscending` on the active `FileBrowserModel` and shows a `↑` / `↓` chevron next to the active column. Columns whose `FileListColumn.sortKey` is `nil` (Icon, Mode, Tags, Git, Permissions) are non-interactive. The Name header keeps its drag-to-resize gesture and additionally responds to tap (a release within the drag gesture's 1pt minimum-distance threshold is treated as a click).
 
 ### 8.4 Navigation
@@ -525,7 +527,12 @@ Same-name conflicts are not treated as errors. They are handled through a dedica
 ## 13. Performance Design
 
 - Folder tree loading is lazy and does not recursively scan the whole file system.
-- Folder-tree child folders are cached in `folderChildrenCache`.
+- Folder-tree child folders are cached in `folderChildrenCache`. The pending folder enumeration queue supports constant-time removal from the front.
+- Metadata prefetch receives the published file-list snapshot and retains at most the first 1,000 items during its scheduled delay.
+- Git porcelain status parsing walks NUL-delimited records incrementally, retaining the existing validation and output limits.
+- Rendered Markdown uses its 4 MiB read budget before decoding, while source previews retain the 50 MiB general text budget.
+- Terminal output bypasses the model's general SwiftUI change publisher. The WebView subscribes to the output stream and replays the bounded transcript on readiness before accepting live chunks.
+- Configuration reload events read one bounded, validated `config.toml` snapshot for all four live stores. Each store independently validates its section and applies its existing error handling.
 - File lists use lazy rendering.
 - Filtering and sorting run against loaded `allItems`.
 - Slow or stale work is guarded with cancellation state.
