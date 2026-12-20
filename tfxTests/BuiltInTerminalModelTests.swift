@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import Testing
@@ -9,6 +10,55 @@ import WebKit
 @Suite("BuiltInTerminalModel")
 @MainActor
 struct BuiltInTerminalModelTests {
+    @Test
+    func terminalReplayIsBoundedWhileLiveOutputKeepsWholeChunk() {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        let message = String(repeating: "日本語\n", count: 60_000)
+        var chunk = ""
+        let subscription = model.terminalOutput.sink { chunk = $0 }
+        defer { subscription.cancel() }
+
+        model.reportStartupError(message)
+
+        #expect(chunk == "Terminal startup error: \(message)\n")
+        #expect(model.rawTerminalTranscript.utf8.count <= 512 * 1024)
+        #expect(chunk.hasSuffix(model.rawTerminalTranscript))
+        #expect(!model.rawTerminalTranscript.contains("�"))
+    }
+
+    @Test
+    func terminalOutputStreamsLiveChunksAndKeepsReplaySeparate() {
+        let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"))
+        model.reportStartupError("early")
+        var changes = 0
+        var chunks: [String] = []
+        let observation = model.objectWillChange.sink { changes += 1 }
+        let subscription = model.terminalOutput.sink { chunk in
+            if chunks.isEmpty {
+                // reportStartupError publishes isRunning only after sending the chunk.
+                #expect(changes == 0)
+            }
+            chunks.append(chunk)
+        }
+        defer {
+            subscription.cancel()
+            observation.cancel()
+        }
+        #expect(chunks.isEmpty)
+        let repeated = "Terminal startup error: 同じ\n"
+        model.reportStartupError("同じ")
+        model.reportStartupError("同じ")
+        #expect(chunks == [repeated, repeated])
+        #expect(model.rawTerminalTranscript == "Terminal startup error: early\n" + repeated + repeated)
+
+        model.commandText = "exit"
+        model.submitCommand()
+        #expect(model.rawTerminalTranscript.isEmpty)
+        model.reportStartupError("later")
+        #expect(chunks == [repeated, repeated, "Terminal startup error: later\n"])
+        #expect(model.rawTerminalTranscript == "Terminal startup error: later\n")
+    }
+
     @Test
     func terminalDocumentAllowsInitialBridgeHandshake() async throws {
         let model = BuiltInTerminalModel(currentDirectory: URL(fileURLWithPath: "/tmp"), shellPath: "/bin/sh")

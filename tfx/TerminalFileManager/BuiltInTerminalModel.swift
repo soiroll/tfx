@@ -73,13 +73,13 @@ final class BuiltInTerminalModel: ObservableObject {
         case copyFailed
     }
 
-    struct OutputEvent: Equatable {
-        let id: UUID
-        let text: String
-    }
-
     @Published var currentDirectory: URL
-    @Published private(set) var rawTerminalTranscript = ""
+
+    // Keep shell traffic off objectWillChange, which also drives the file panes.
+    // Each new WebView replays the bounded transcript once when ready.
+    private(set) var rawTerminalTranscript = ""
+    private let outputSubject = PassthroughSubject<String, Never>()
+    var terminalOutput: AnyPublisher<String, Never> { outputSubject.eraseToAnyPublisher() }
 
     /// Rendered plain-text views of the decoder state, computed
     /// on demand. These used to be `@Published` strings rebuilt
@@ -87,12 +87,11 @@ final class BuiltInTerminalModel: ObservableObject {
     /// — O(n²) main-thread work that saturated the app during
     /// `find /`-style floods. Nothing subscribes to them as
     /// publishers: the pane renders through xterm.js fed by
-    /// `outputEvent`, and tests read the property directly.
+    /// `terminalOutput`, and tests read the property directly.
     var transcript: String { outputDecoder.renderedText() }
     var displayTranscript: String { outputDecoder.renderedTextWithCursor() }
     @Published var commandOutputTranscript = ""
     @Published var activeTab: Tab = .shell
-    @Published var outputEvent: OutputEvent?
     @Published var commandText = ""
     @Published var isRunning = false
     @Published var terminalExitRequestID = UUID()
@@ -388,7 +387,7 @@ final class BuiltInTerminalModel: ObservableObject {
     private func appendTerminalOutput(_ output: String) {
         rawTerminalTranscript += output
         trimRawTranscriptIfNeeded()
-        outputEvent = OutputEvent(id: UUID(), text: output)
+        outputSubject.send(output)
         outputDecoder.consume(output)
     }
 

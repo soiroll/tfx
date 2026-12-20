@@ -261,8 +261,7 @@ struct XtermTerminalWebView: NSViewRepresentable {
         }
 
         func startObservingOutput() {
-            outputCancellable = model.$outputEvent
-                .compactMap { $0?.text }
+            outputCancellable = model.terminalOutput
                 .sink { [weak self] output in
                     self?.write(output)
                 }
@@ -295,9 +294,11 @@ struct XtermTerminalWebView: NSViewRepresentable {
                 resize(from: message.body)
             case "terminalReady":
                 guard !isReady else { return }
-                isReady = true
                 model.open()
                 resize(from: message.body)
+                // Opening can synchronously emit a startup failure. Include it
+                // in the replay before accepting live chunks.
+                isReady = true
                 syncCurrentOutput()
                 // Only auto-focus the terminal on ready if focus
                 // was already requested (user toggled the pane on,
