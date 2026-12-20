@@ -8,6 +8,7 @@ Documentation is written in English by default. `README.ja.md` is maintained as 
 
 ### Changed
 
+- Insert shell-quoted file and folder paths directly into the built-in terminal on drop, without sending Enter or changing the clipboard.
 - Store saved UI state and ZIP preview cache files beside `tfx.app`, with legacy UI preference migration and user-scoped execution approvals.
 - Reuse sorted directory snapshots for search edits and query clearing with locale-independent sort keys.
 - Reduce file-list metadata prefetch retention, folder enumeration queue overhead, and Git status parsing allocations.

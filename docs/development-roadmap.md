@@ -213,7 +213,7 @@ Tasks:
 
 - Embed a PTY-backed terminal view (evaluate SwiftTerm or a similar library before writing custom). First slice uses a command-runner pane without full PTY/TUI behavior.
 - Default shell from `$SHELL`; working directory follows the active pane's current folder (configurable, default on). First slice is implemented.
-- Commands: toggle terminal pane, focus terminal pane, run command on selected files. Toggle/focus are implemented; the first selected-file helper accepts file/folder drops from the file list and copies shell-quoted paths for explicit paste.
+- Commands: toggle terminal pane, focus terminal pane, run command on selected files. Toggle/focus are implemented. File/folder drops onto the terminal insert shell-quoted paths without submitting Enter. The command preparation helper copies its quoted command for explicit paste.
 - Persistence: visibility, height, font size. Visibility and height are implemented.
 
 Done when:
