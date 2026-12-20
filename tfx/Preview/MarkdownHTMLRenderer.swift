@@ -24,13 +24,20 @@ enum MarkdownHTMLRenderer {
         guard !cancellation.isCancelled else { return nil }
         // HTML rendering may expand text greatly; raw source remains available.
         guard markdown.utf8.count <= maxDocumentBytes else {
-            return MarkdownHTMLDocument.document(body: "<p>Document too large for rendered preview. Use source view.</p>", allowsExternalImages: false)
+            return oversizedDocumentHTML
         }
         let budget = MarkdownInlineHTML.ImageBudget(allowsExternalImages: allowsExternalImages)
         guard let body = markdownToHTML(markdown, baseDirectory: baseDirectory, budget: budget, cancellation: cancellation) else { return nil }
         guard !cancellation.isCancelled else { return nil }
 
         return MarkdownHTMLDocument.document(body: body, allowsExternalImages: allowsExternalImages)
+    }
+
+    nonisolated static var oversizedDocumentHTML: String {
+        MarkdownHTMLDocument.document(
+            body: "<p>Document too large for rendered preview. Use source view.</p>",
+            allowsExternalImages: false
+        )
     }
 
     private static func markdownToHTML(_ markdown: String, baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget, cancellation: PreviewLoadCancellation) -> String? {

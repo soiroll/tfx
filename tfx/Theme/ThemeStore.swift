@@ -18,8 +18,12 @@ final class DesignStore: ObservableObject {
     }
 
     func reload() {
+        reload(source: Result { try DesignConfigurationLoader.loadSource() })
+    }
+
+    func reload(source: Result<String, Error>) {
         do {
-            let configuration = try DesignConfigurationLoader.load()
+            let configuration = try DesignConfigurationLoader.parse(source.get())
             activeDesign = DesignTokens(
                 theme: configuration.theme,
                 fonts: configuration.fonts,

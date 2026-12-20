@@ -171,7 +171,7 @@ struct PreviewPane: View {
 
     private func updateActiveMultiPreviews() {
         activeMultiPreviewURLs = Set(
-            urls
+            urls.lazy
                 .map(\.standardizedFileURL)
                 .filter { visibleMultiPreviewURLs.contains($0) }
                 .prefix(maxActiveMultiPreviews)

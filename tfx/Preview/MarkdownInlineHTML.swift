@@ -158,13 +158,14 @@ enum MarkdownInlineHTML {
     // Open each path component relative to a directory descriptor. Symlinks
     // inside the document tree cannot redirect this read outside the tree.
     private static func readContainedImage(_ url: URL, in base: URL, limit: Int) -> Data? {
-        let root = base.resolvingSymlinksInPath().standardizedFileURL
-        let requested = url.resolvingSymlinksInPath().standardizedFileURL
-        let prefix = root.path == "/" ? "/" : root.path + "/"
-        guard requested.path.hasPrefix(prefix), requested.path != root.path else { return nil }
-        let components = requested.path.dropFirst(prefix.count).split(separator: "/")
+        // Foundation preserves aliases such as /var on macOS even after
+        // resolving symlinks. Use the physical paths for the no-follow walk.
+        guard let root = physicalPath(of: base), let requested = physicalPath(of: url) else { return nil }
+        let prefix = root == "/" ? "/" : root + "/"
+        guard requested.hasPrefix(prefix), requested != root else { return nil }
+        let components = requested.dropFirst(prefix.count).split(separator: "/")
         guard let filename = components.last else { return nil }
-        var directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        var directory = Darwin.open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard directory >= 0 else { return nil }
         defer { Darwin.close(directory) }
         for part in components.dropLast() {
@@ -176,6 +177,12 @@ enum MarkdownInlineHTML {
         let fd = openat(directory, String(filename), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
         guard fd >= 0 else { return nil }
         return try? PreviewTextLoader.readRegularDescriptor(fd, limit: limit)
+    }
+
+    private static func physicalPath(of url: URL) -> String? {
+        guard let path = realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        return String(validatingUTF8: path)
     }
 
     /// Turn a markdown image path into a filesystem URL. Strips an

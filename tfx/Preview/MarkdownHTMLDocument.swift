@@ -13,7 +13,7 @@ enum MarkdownHTMLDocument {
     /// change inadvertently lets HTML through. WKWebView already has
     /// JavaScript globally disabled in `WKWebViewConfiguration`; the
     /// CSP is defense in depth.
-    private static func csp(allowsExternalImages: Bool) -> String {
+    nonisolated private static func csp(allowsExternalImages: Bool) -> String {
         let imageSource = allowsExternalImages ? "data: https:" : "data:"
         return "default-src 'none'; style-src 'unsafe-inline'; img-src \(imageSource); base-uri 'none'; form-action 'none'"
     }
@@ -39,7 +39,7 @@ enum MarkdownHTMLDocument {
     </html>
     """
 
-    static func document(body: String, allowsExternalImages: Bool = false) -> String {
+    nonisolated static func document(body: String, allowsExternalImages: Bool = false) -> String {
         """
         <!doctype html>
         <html>

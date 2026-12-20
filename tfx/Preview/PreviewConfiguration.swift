@@ -23,12 +23,18 @@ struct PreviewConfiguration: Equatable {
     static let `default` = PreviewConfiguration()
 
     func mode(for url: URL) -> Mode {
-        for extensionName in extensionModes.keys.sorted(by: { $0.count > $1.count }) {
-            if url.path.lowercased().hasSuffix(".\(extensionName)") {
-                return extensionModes[extensionName] ?? defaultMode
+        guard !extensionModes.isEmpty else { return defaultMode }
+        let lowercasedPath = url.path.lowercased()
+        var matchingMode: Mode?
+        var matchingExtensionLength = -1
+        for (extensionName, mode) in extensionModes
+        where extensionName.count > matchingExtensionLength {
+            if lowercasedPath.hasSuffix(".\(extensionName)") {
+                matchingMode = mode
+                matchingExtensionLength = extensionName.count
             }
         }
-        return defaultMode
+        return matchingMode ?? defaultMode
     }
 
     static func normalizedExtension(_ value: String) -> String {
@@ -48,8 +54,14 @@ final class PreviewConfigurationStore: ObservableObject {
     }
 
     func reload() {
+        reload(source: Result {
+            try DesignConfigurationLoader.loadSource()
+        })
+    }
+
+    func reload(source: Result<String, Error>) {
         do {
-            configuration = try PreviewConfigurationLoader.load()
+            configuration = try PreviewConfigurationLoader.parse(source.get())
             configurationError = nil
         } catch {
             configuration = .default
@@ -64,9 +76,7 @@ final class PreviewConfigurationStore: ObservableObject {
 
 enum PreviewConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> PreviewConfiguration {
-        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
-
-        let source = try DesignConfigurationLoader.readSource(at: configURL)
+        let source = try DesignConfigurationLoader.loadSource(fileManager: fileManager)
         return try parse(source)
     }
 

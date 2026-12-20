@@ -29,8 +29,12 @@ nonisolated enum PreviewTextLoader {
     }
 
     static func load(at url: URL) -> Outcome {
+        load(at: url, limit: Int(maxBytes))
+    }
+
+    static func load(at url: URL, limit: Int) -> Outcome {
         do {
-            let data = try readRegularFile(url, limit: Int(maxBytes))
+            let data = try readRegularFile(url, limit: limit)
             return .success(String(decoding: data, as: UTF8.self))
         } catch let error as SizeLimitExceeded {
             return .tooLarge(actualBytes: error.size)
@@ -76,9 +80,13 @@ nonisolated enum PreviewTextLoader {
     /// Built from `ByteCountFormatter` so the user sees the same units
     /// Finder shows (e.g. `120 MB`).
     static func tooLargeMessage(actualBytes: Int64) -> String {
+        tooLargeMessage(actualBytes: actualBytes, limit: maxBytes)
+    }
+
+    static func tooLargeMessage(actualBytes: Int64, limit: Int64) -> String {
         let actual = ByteCountFormatter.string(fromByteCount: actualBytes, countStyle: .file)
-        let limit = ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file)
-        return String(localized: "File too large to preview (\(actual) / limit \(limit)).")
+        let formattedLimit = ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)
+        return String(localized: "File too large to preview (\(actual) / limit \(formattedLimit)).")
     }
 }
 #endif

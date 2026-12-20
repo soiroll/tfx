@@ -38,6 +38,19 @@ struct MarkdownHTMLRendererTests {
     }
 
     @Test
+    func oversizedDocumentFallbackDoesNotAllowExternalImages() {
+        let html = MarkdownHTMLRenderer.htmlDocument(
+            for: String(repeating: "a", count: MarkdownHTMLRenderer.maxDocumentBytes + 1),
+            allowsExternalImages: true,
+            cancellation: PreviewLoadCancellation()
+        )
+
+        #expect(html?.contains("Document too large for rendered preview. Use source view.") == true)
+        #expect(html?.contains("img-src data:; base-uri") == true)
+        #expect(html?.contains("img-src data: https:") == false)
+    }
+
+    @Test
     func rendersPipeTable() {
         let markdown = """
         | Name | Value |

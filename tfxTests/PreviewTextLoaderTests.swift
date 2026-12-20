@@ -16,6 +16,12 @@ struct PreviewTextLoaderTests {
             return
         }
         #expect(text == "A�")
+        guard case let .tooLarge(actualBytes) = PreviewTextLoader.load(at: url, limit: 1) else {
+            Issue.record("Custom byte limit was not enforced")
+            return
+        }
+        #expect(actualBytes == 2)
+        #expect(PreviewTextLoader.tooLargeMessage(actualBytes: 8, limit: 4).contains("limit 4"))
         #expect(throws: Error.self) {
             try PreviewTextLoader.readRegularFile(url.deletingLastPathComponent(), limit: 1024)
         }

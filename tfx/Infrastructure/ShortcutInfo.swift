@@ -294,8 +294,12 @@ final class ShortcutStore: ObservableObject {
     }
 
     func reload() {
+        reload(source: Result { try DesignConfigurationLoader.loadSource() })
+    }
+
+    func reload(source: Result<String, Error>) {
         do {
-            shortcuts = try ShortcutConfigurationLoader.load()
+            shortcuts = try ShortcutConfigurationLoader.parse(source.get())
             configurationError = nil
         } catch {
             shortcuts = Shortcuts.defaults
@@ -310,9 +314,7 @@ final class ShortcutStore: ObservableObject {
 
 enum ShortcutConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> [ShortcutAction: ShortcutInfo] {
-        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
-        let source = try DesignConfigurationLoader.readSource(at: configURL)
-        return try parse(source)
+        try parse(DesignConfigurationLoader.loadSource(fileManager: fileManager))
     }
 
     static func parse(_ source: String) throws -> [ShortcutAction: ShortcutInfo] {

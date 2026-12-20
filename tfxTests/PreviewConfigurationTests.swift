@@ -65,6 +65,41 @@ struct PreviewConfigurationTests {
     }
 
     @Test
+    func modeForURLChoosesLongestCaseInsensitiveExtensionAndSkipsEmptyKey() {
+        var configuration = PreviewConfiguration(defaultMode: .auto)
+        configuration.extensionModes = [
+            "": .none,
+            "gz": .text,
+            "tar.gz": .rendered,
+        ]
+
+        #expect(configuration.mode(for: URL(fileURLWithPath: "/tmp/ARCHIVE.TAR.GZ")) == .rendered)
+        #expect(configuration.mode(for: URL(fileURLWithPath: "/tmp/log.gz")) == .text)
+        #expect(configuration.mode(for: URL(fileURLWithPath: "/tmp/readme.")) == .none)
+        #expect(configuration.mode(for: URL(fileURLWithPath: "/tmp/readme")) == .auto)
+    }
+
+    @Test
+    func reloadCanApplySharedConfigurationSource() {
+        let store = PreviewConfigurationStore()
+        store.reload(source: .success("[preview]\ndefault = \"text\""))
+        #expect(store.configuration.defaultMode == .text)
+        #expect(store.configurationError == nil)
+
+        store.reload(source: .failure(CocoaError(.fileReadUnknown)))
+        #expect(store.configuration == .default)
+        #expect(store.configurationError != nil)
+    }
+
+    @Test
+    func previewKindOnlyClassifiesKnownBuiltInExtensions() {
+        #expect(PreviewKind(url: URL(fileURLWithPath: "/tmp/readme.md")) == .markdown)
+        #expect(PreviewKind(url: URL(fileURLWithPath: "/tmp/table.csv")) == .csv)
+        #expect(PreviewKind(url: URL(fileURLWithPath: "/tmp/data.json")) == .json)
+        #expect(PreviewKind(url: URL(fileURLWithPath: "/tmp/settings.toml")) == .text)
+    }
+
+    @Test
     func renderedModeStillSupportsRawSourceToggle() {
         let markdownURL = URL(fileURLWithPath: "/tmp/readme.md")
 

@@ -78,8 +78,12 @@ final class UserCommandStore: ObservableObject {
     }
 
     func reload() {
+        reload(source: Result { try DesignConfigurationLoader.loadSource() })
+    }
+
+    func reload(source: Result<String, Error>) {
         do {
-            commands = try UserCommandConfigurationLoader.load()
+            commands = try UserCommandConfigurationLoader.parse(source.get())
             UserCommandApprovalStore.shared.retainApprovals(for: commands)
             configurationError = nil
         } catch {
@@ -119,10 +123,7 @@ final class UserCommandStore: ObservableObject {
 
 enum UserCommandConfigurationLoader {
     static func load(fileManager: FileManager = .default) throws -> [UserCommand] {
-        let configURL = try DesignConfigurationLoader.ensureConfigFile(fileManager: fileManager)
-
-        let source = try DesignConfigurationLoader.readSource(at: configURL)
-        return try parse(source)
+        try parse(DesignConfigurationLoader.loadSource(fileManager: fileManager))
     }
 
     static func scriptsDirectory(fileManager: FileManager = .default) throws -> URL {

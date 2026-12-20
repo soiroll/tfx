@@ -57,20 +57,27 @@ struct MarkdownPreview: NSViewRepresentable {
             // every other text preview: an unbounded read of a
             // multi-GB file (plus the HTML expansion on top)
             // could exhaust the process just by selecting it.
-            let markdown: String
-            switch PreviewTextLoader.load(at: targetURL) {
+            let html: String
+            switch PreviewTextLoader.load(at: targetURL, limit: MarkdownHTMLRenderer.maxDocumentBytes) {
             case let .success(text):
-                markdown = text
+                guard let renderedHTML = MarkdownHTMLRenderer.htmlDocument(
+                    for: text,
+                    allowsExternalImages: allowsExternalImages,
+                    baseDirectory: targetURL.deletingLastPathComponent(),
+                    cancellation: cancellation
+                ) else { return }
+                html = renderedHTML
             case let .tooLarge(actualBytes):
-                markdown = PreviewTextLoader.tooLargeMessage(actualBytes: actualBytes)
+                if actualBytes > PreviewTextLoader.maxBytes {
+                    let message = MarkdownInlineHTML.escapeHTML(
+                        PreviewTextLoader.tooLargeMessage(actualBytes: actualBytes)
+                    )
+                    html = MarkdownHTMLDocument.document(body: "<p>\(message)</p>")
+                } else {
+                    html = MarkdownHTMLRenderer.oversizedDocumentHTML
+                }
             }
             guard !cancellation.isCancelled else { return }
-            guard let html = MarkdownHTMLRenderer.htmlDocument(
-                for: markdown,
-                allowsExternalImages: allowsExternalImages,
-                baseDirectory: targetURL.deletingLastPathComponent(),
-                cancellation: cancellation
-            ) else { return }
 
             DispatchQueue.main.async {
                 guard context.coordinator.generation == generation, !cancellation.isCancelled else { return }

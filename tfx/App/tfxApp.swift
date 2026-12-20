@@ -48,6 +48,18 @@ struct tfxApp: App {
 #endif
     }
 
+#if os(macOS)
+    /// All stores see the same version of the file, including read failures.
+    /// Each store still validates its own section and handles its own errors.
+    private func reloadConfiguration() {
+        let source = Result { try DesignConfigurationLoader.loadSource() }
+        designStore.reload(source: source)
+        shortcutStore.reload(source: source)
+        userCommandStore.reload(source: source)
+        previewConfigurationStore.reload(source: source)
+    }
+#endif
+
     var body: some Scene {
         // `Window` (not `WindowGroup`) — tfx is a single-window
         // app. `WindowGroup` on macOS treats every incoming
@@ -78,10 +90,7 @@ struct tfxApp: App {
                 // republish was real work — kill the SwiftUI hook so
                 // the delegate is the single entry point.
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    designStore.reload()
-                    shortcutStore.reload()
-                    userCommandStore.reload()
-                    previewConfigurationStore.reload()
+                    reloadConfiguration()
                 }
                 // Live config reload: watch config.toml so shortcut,
                 // color, opacity, font, command, and preview settings
@@ -93,10 +102,7 @@ struct tfxApp: App {
                 // their launch-time semantics.
                 .onAppear {
                     configFileWatcher.start {
-                        designStore.reload()
-                        shortcutStore.reload()
-                        userCommandStore.reload()
-                        previewConfigurationStore.reload()
+                        reloadConfiguration()
                     }
                 }
 #endif

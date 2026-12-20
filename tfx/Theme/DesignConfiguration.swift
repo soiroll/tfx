@@ -16,9 +16,11 @@ enum DesignConfigurationLoader {
     static let fileName = "config.toml"
 
     static func load(fileManager: FileManager = .default) throws -> DesignConfiguration {
-        let configURL = try ensureConfigFile(fileManager: fileManager)
-        let source = try DesignConfigurationLoader.readSource(at: configURL)
-        return try parse(source)
+        try parse(loadSource(fileManager: fileManager))
+    }
+
+    static func loadSource(fileManager: FileManager = .default) throws -> String {
+        try readSource(at: ensureConfigFile(fileManager: fileManager))
     }
 
     static func readSource(at url: URL) throws -> String {

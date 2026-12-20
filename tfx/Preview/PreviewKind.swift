@@ -16,7 +16,6 @@ enum PreviewKind {
 
     nonisolated init(url: URL) {
         let extensionName = url.pathExtension.lowercased()
-        let type = UTType(filenameExtension: extensionName)
 
         if ["md", "markdown", "mdown", "mkd"].contains(extensionName) {
             self = .markdown
@@ -26,12 +25,15 @@ enum PreviewKind {
             self = .json
         } else if Self.plainTextExtensions.contains(extensionName) {
             self = .text
-        } else if type?.conforms(to: .pdf) == true {
-            self = .pdf
-        } else if type?.conforms(to: .movie) == true {
-            self = .video
         } else {
-            self = .quickLook
+            let type = UTType(filenameExtension: extensionName)
+            if type?.conforms(to: .pdf) == true {
+                self = .pdf
+            } else if type?.conforms(to: .movie) == true {
+                self = .video
+            } else {
+                self = .quickLook
+            }
         }
     }
 
