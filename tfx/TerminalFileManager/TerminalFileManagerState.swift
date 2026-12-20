@@ -30,7 +30,7 @@ extension TerminalFileManagerView {
     }
 
     static func restoredDirectory(forKey key: String, fallback: URL) -> URL {
-        guard let path = UserDefaults.standard.string(forKey: key), !path.isEmpty else {
+        guard let path = PortablePreferences.shared.string(forKey: key), !path.isEmpty else {
             return fallback
         }
 
@@ -196,7 +196,7 @@ extension TerminalFileManagerView {
     }
 
     /// Side-effect handler for `isSplitViewVisible` changes.
-    /// `MainPaneSplitView.Coordinator` re-renders on this AppStorage
+    /// `MainPaneSplitView.Coordinator` re-renders on this PortableStorage
     /// flip (via its bound input) and refreshes
     /// `NSWindow.contentMinSize` itself; this handler only owns the
     /// directory-sync side effect that pulls the other pane onto

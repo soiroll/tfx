@@ -108,6 +108,7 @@ struct tfxApp: App {
 #endif
         }
 #if os(macOS)
+        .restorationBehavior(.disabled)
         .commands {
             ConfigMenuCommands(shortcutStore: shortcutStore)
             ViewMenuCommands(shortcutStore: shortcutStore)

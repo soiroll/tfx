@@ -214,7 +214,8 @@ struct FileListColumnWidths: Equatable {
     }
 
     static func clamped(_ width: Double, for column: FileListColumn) -> Double {
-        min(max(width, Double(column.minimumWidth)), Double(column.maximumWidth))
+        guard width.isFinite else { return Double(column.defaultWidth) }
+        return min(max(width, Double(column.minimumWidth)), Double(column.maximumWidth))
     }
 }
 

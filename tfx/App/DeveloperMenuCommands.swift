@@ -7,7 +7,7 @@ import SwiftUI
 /// `TFX_PERFORMANCE_LOGS=1` in the environment still wins so CI and
 /// scripted runs do not have to flip the toggle first.
 struct DeveloperMenuCommands: Commands {
-    @AppStorage(PerformanceTrace.userDefaultsKey) private var showsPerformanceLogs = false
+    @PortableStorage(PerformanceTrace.userDefaultsKey) private var showsPerformanceLogs = false
 
     var body: some Commands {
         CommandMenu("Developer") {

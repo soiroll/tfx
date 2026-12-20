@@ -6,7 +6,7 @@ import CoreGraphics
 ///
 /// This enum is the **single source of truth** for everything that
 /// distinguishes one side pane from another: which side it sits on,
-/// what its `@AppStorage` keys are, what its minimum and default
+/// what its `@PortableStorage` keys are, what its minimum and default
 /// widths are. The view layer, the window-minimum calculation, the
 /// toolbar / menu / shortcut toggles, and the drag handler all read
 /// pane metadata from here — so adding a new side pane is a matter
@@ -47,8 +47,8 @@ enum LayoutPane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// `UserDefaults` key for this pane's visibility flag. The
-    /// `@AppStorage` properties on `TerminalFileManagerView` use the
+    /// portable UI state key for this pane's visibility flag. The
+    /// `@PortableStorage` properties on `TerminalFileManagerView` use the
     /// same string literal — kept here so non-view callers (e.g.
     /// `WindowFrameAutosaver.Coordinator.windowWillResize`) can read
     /// the live value without going through SwiftUI.
@@ -59,7 +59,7 @@ enum LayoutPane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// `UserDefaults` key for this pane's stored width.
+    /// portable UI state key for this pane's stored width.
     var widthStorageKey: String {
         switch self {
         case .folderTree: return "TerminalFileManager.folderTreeWidth"
@@ -68,7 +68,7 @@ enum LayoutPane: String, CaseIterable, Identifiable {
     }
 
     /// Default visibility used on first launch when the
-    /// `UserDefaults` key is missing.
+    /// portable UI state key is missing.
     var defaultVisibility: Bool {
         switch self {
         case .folderTree: return true

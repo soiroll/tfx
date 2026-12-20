@@ -30,7 +30,7 @@ struct AppLaunchConfiguration: Equatable {
     var startupRightFolders: [URL] = []
     /// Initial visibility of side / bottom panes. `nil` =
     /// inherit the value from the previous session (saved in
-    /// `UserDefaults`). Non-nil overrides that saved value at
+    /// portable UI state). Non-nil overrides that saved value at
     /// launch. The command-line flags `-p/-P` / `-t/-T` /
     /// (none for folder tree) take precedence over these
     /// config-file values.

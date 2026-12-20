@@ -3,16 +3,16 @@ import SwiftUI
 
 /// `View` menu commands for layout-related toggles and the split swap.
 ///
-/// Toggles bind directly to `@AppStorage`, so the menu and the toolbar
+/// Toggles bind directly to `@PortableStorage`, so the menu and the toolbar
 /// controls in `TerminalFileManagerUtilityControls` stay in sync without
 /// extra plumbing. The swap action posts a notification observed by
 /// `TerminalFileManagerView`, because it needs access to the per-pane
 /// `FileBrowserModel` instances that live on the view, not in defaults.
 struct ViewMenuCommands: Commands {
-    @AppStorage("TerminalFileManager.isPreviewVisible") private var isPreviewVisible = true
-    @AppStorage("TerminalFileManager.isSplitViewVisible") private var isSplitViewVisible = false
-    @AppStorage("TerminalFileManager.isTerminalPaneVisible") private var isTerminalPaneVisible = false
-    @AppStorage("TerminalFileManager.isFolderTreeVisible") private var isFolderTreeVisible = true
+    @PortableStorage("TerminalFileManager.isPreviewVisible") private var isPreviewVisible = true
+    @PortableStorage("TerminalFileManager.isSplitViewVisible") private var isSplitViewVisible = false
+    @PortableStorage("TerminalFileManager.isTerminalPaneVisible") private var isTerminalPaneVisible = false
+    @PortableStorage("TerminalFileManager.isFolderTreeVisible") private var isFolderTreeVisible = true
     @ObservedObject var shortcutStore: ShortcutStore
 
     var body: some Commands {

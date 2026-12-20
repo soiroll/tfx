@@ -142,6 +142,15 @@ struct TerminalFileManagerLayoutTests {
     }
 
     @Test
+    func nonFinitePersistedColumnWidthsUseDefaults() {
+        var widths = FileListColumnWidths(rawValue: "name:nan,size:inf")
+        #expect(widths.width(for: .name) == Double(FileListColumn.name.defaultWidth))
+        #expect(widths.width(for: .size) == Double(FileListColumn.size.defaultWidth))
+        widths.setWidth(-.infinity, for: .name)
+        #expect(!widths.rawValue.isEmpty)
+    }
+
+    @Test
     func columnWidthsClampAndSerializeAllColumns() {
         var widths = FileListColumnWidths(rawValue: "name:40,size:999", fallbackNameWidth: 320)
 

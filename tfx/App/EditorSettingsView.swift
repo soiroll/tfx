@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 
 /// Sheet for choosing which editor "Edit Config File…" launches.
 ///
-/// The choice persists as the app's bundle path in UserDefaults
+/// The choice persists as the app's bundle path in portable UI state
 /// (`ConfigFileEditor.editorDefaultsKey`); the "System Default" row
 /// clears it so the OS file association decides again. Layout follows
 /// `FileListSettingsView` so the two settings sheets read as one family.
 struct EditorSettingsView: View {
-    @AppStorage(ConfigFileEditor.editorDefaultsKey) private var configEditorPath = ""
+    @PortableStorage(ConfigFileEditor.editorDefaultsKey) private var configEditorPath = ""
     @Environment(\.design) private var design
     @Environment(\.dismiss) private var dismiss
 

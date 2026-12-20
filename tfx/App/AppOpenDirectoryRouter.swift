@@ -91,8 +91,9 @@ final class AppOpenDirectoryDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyGeometry(_ geometry: AppLaunchArguments.Geometry) {
-        guard let window = NSApp.windows.first(where: { $0.contentViewController != nil || $0.contentView != nil }),
-              let screen = window.screen ?? NSScreen.main else { return }
+        guard let window = NSApp.windows.first(where: { $0.contentViewController != nil || $0.contentView != nil }) else { return }
+        WindowFrameAutosaver.restoreFrameIfNeeded(on: window, name: "TerminalFileManagerWindow")
+        guard let screen = window.screen ?? NSScreen.main else { return }
         if window.isZoomed { window.zoom(nil) }
 
         let screenFrame = screen.visibleFrame

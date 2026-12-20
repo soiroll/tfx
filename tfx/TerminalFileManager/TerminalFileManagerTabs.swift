@@ -42,7 +42,7 @@ extension TerminalFileManagerView {
     static func restoredTabs(forKey key: String, fallback: URL) -> RestoredFilePaneTabs {
         let fallbackTab = FilePaneTab(directory: fallback)
         guard
-            let data = UserDefaults.standard.data(forKey: key),
+            let data = PortablePreferences.shared.data(forKey: key),
             let snapshot = try? JSONDecoder().decode(PersistedFilePaneTabs.self, from: data)
         else {
             return RestoredFilePaneTabs(tabs: [fallbackTab], activeIndex: 0)
@@ -268,7 +268,7 @@ extension TerminalFileManagerView {
             activeIndex: activeIndex
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        PortablePreferences.shared.set(data, forKey: key)
     }
 
     func tabStorageKey(for paneID: BrowserPaneID) -> String {

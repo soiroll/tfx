@@ -8,9 +8,9 @@ struct FilePaneHeaderRow: View {
     @Binding var columnWidths: FileListColumnWidths
     @State private var columnDragStart: (column: FileListColumn, width: Double)?
     // Column layout is app-wide state (same key the file lists read),
-    // so the header's own `@AppStorage` mirror stays in sync with the
+    // so the header's own `@PortableStorage` mirror stays in sync with the
     // panes without extra plumbing.
-    @AppStorage("TerminalFileManager.fileColumnConfiguration") private var columnConfigurationRaw = FileListColumnConfiguration.defaultRawValue
+    @PortableStorage("TerminalFileManager.fileColumnConfiguration") private var columnConfigurationRaw = FileListColumnConfiguration.defaultRawValue
     @State private var isColumnSettingsPresented = false
     @State private var draggingColumn: FileListColumn?
     @Environment(\.design) private var design

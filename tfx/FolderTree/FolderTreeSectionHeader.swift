@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Sidebar section header (PINNED / DISKS / FOLDERS). When `isCollapsed`
 /// is provided the header shows a state chevron and toggles the binding
-/// on click; collapse state is persisted by the caller (`@AppStorage`).
+/// on click; collapse state is persisted by the caller (`@PortableStorage`).
 /// `accessory` renders trailing controls (e.g. the FOLDERS section's
 /// collapse-all button) without the tap-to-collapse gesture swallowing
 /// their clicks — the toggle gesture sits on the chevron + title only.

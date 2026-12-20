@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Diagnostic log for `MainPaneSplitView` only. Enabled by
 /// `TFX_PANE_LAYOUT_LOGS=1` in the environment OR by toggling
-/// `Developer.showsPaneLayoutLogs` in `UserDefaults`. Off by default
+/// `Developer.showsPaneLayoutLogs` in portable UI state. Off by default
 /// so production logs aren't noisy; turn on while debugging
 /// pane / window-size behavior.
 ///
@@ -22,7 +22,7 @@ func paneLog(_ message: @autoclosure () -> String) {
 @usableFromInline
 let isPaneLogEnabled: Bool = {
     ProcessInfo.processInfo.environment["TFX_PANE_LAYOUT_LOGS"] == "1"
-        || UserDefaults.standard.bool(forKey: "Developer.showsPaneLayoutLogs")
+        || PortablePreferences.shared.bool(forKey: "Developer.showsPaneLayoutLogs")
 }()
 
 /// Three-pane horizontal layout (folder tree | file area | preview)
@@ -458,7 +458,7 @@ struct MainPaneSplitView: NSViewRepresentable {
             proposedEffectiveRect
         }
 
-        /// Persist user-drag results back to AppStorage. Skipped:
+        /// Persist user-drag results back to PortableStorage. Skipped:
         /// - during `inLiveResize` (window itself being resized),
         ///   because window resize legitimately changes file area
         ///   width but pane widths shouldn't be touched (and we

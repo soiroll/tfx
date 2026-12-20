@@ -9,7 +9,7 @@ import Foundation
 /// always produces an editable window (a bare `.toml` file frequently
 /// has no default app on a fresh macOS install).
 enum ConfigFileEditor {
-    /// UserDefaults key holding the chosen editor's bundle path.
+    /// Portable state key holding the chosen editor's bundle path.
     /// Empty / absent = follow the OS file association.
     static let editorDefaultsKey = "TerminalFileManager.configEditorPath"
 
@@ -17,7 +17,11 @@ enum ConfigFileEditor {
     /// app has since been deleted (deleted apps silently fall back to
     /// the OS association instead of failing the menu action).
     static var configuredEditorURL: URL? {
-        let path = UserDefaults.standard.string(forKey: editorDefaultsKey) ?? ""
+        configuredEditorURL(preferences: .shared)
+    }
+
+    static func configuredEditorURL(preferences: PortablePreferences) -> URL? {
+        let path = preferences.string(forKey: editorDefaultsKey) ?? ""
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
     }

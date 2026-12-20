@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Unified read API for layout-pane state.
 ///
-/// Each side pane (folder tree, preview) keeps its own `@AppStorage`
+/// Each side pane (folder tree, preview) keeps its own `@PortableStorage`
 /// flag and width on `TerminalFileManagerView`. Code that needs to
 /// reason about panes — the layout, the window-minimum calculation,
 /// the toolbar / menu / drag handlers — should go through this enum-
@@ -16,7 +16,7 @@ import SwiftUI
 /// Writes (toggling a pane, recording a drag) are added in Phase B —
 /// this file is the read-side foundation.
 extension TerminalFileManagerView {
-    /// Is the pane currently shown? Reads the same `@AppStorage`
+    /// Is the pane currently shown? Reads the same `@PortableStorage`
     /// the property accessors do.
     func isVisible(_ pane: LayoutPane) -> Bool {
         switch pane {
@@ -46,7 +46,7 @@ extension TerminalFileManagerView {
 
     // MARK: - Unified write API
 
-    /// Set the pane's visibility. Routes through the `@AppStorage`
+    /// Set the pane's visibility. Routes through the `@PortableStorage`
     /// flag so `.onChange` handlers (window content-min refresh,
     /// auto-resize, focus fallback) fire exactly as if the user had
     /// flipped the toggle directly.
@@ -65,7 +65,7 @@ extension TerminalFileManagerView {
 
     /// Record a new stored width for the pane (from drag).
     /// Clamps to the pane's hard minimum so a runaway gesture
-    /// can't write a useless value back to `UserDefaults`.
+    /// can't write a useless value back to portable UI state.
     func setStoredWidth(_ pane: LayoutPane, _ width: Double) {
         let clamped = max(Double(pane.minimumWidth), width)
         switch pane {

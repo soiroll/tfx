@@ -17,9 +17,9 @@ struct FolderTreePane: View {
     @StateObject private var volumeStore = VolumeListStore()
     // Per-section collapse state, persisted like the other layout
     // toggles. Defaults keep every section open.
-    @AppStorage("TerminalFileManager.sidebarPinnedCollapsed") private var isPinnedSectionCollapsed = false
-    @AppStorage("TerminalFileManager.sidebarDisksCollapsed") private var isDisksSectionCollapsed = false
-    @AppStorage("TerminalFileManager.sidebarFoldersCollapsed") private var isFoldersSectionCollapsed = false
+    @PortableStorage("TerminalFileManager.sidebarPinnedCollapsed") private var isPinnedSectionCollapsed = false
+    @PortableStorage("TerminalFileManager.sidebarDisksCollapsed") private var isDisksSectionCollapsed = false
+    @PortableStorage("TerminalFileManager.sidebarFoldersCollapsed") private var isFoldersSectionCollapsed = false
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
 

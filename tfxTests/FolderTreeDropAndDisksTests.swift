@@ -56,48 +56,45 @@ struct FolderTreeFileDropTests {
     }
 }
 
-@Suite("ConfigFileEditor", .serialized)
+@Suite("ConfigFileEditor")
 struct ConfigFileEditorTests {
-    /// Runs `body` with the config-editor default temporarily set to
-    /// `path`, restoring the user's real value afterwards — the tests
-    /// share the app's standard UserDefaults.
-    private func withStoredEditorPath(_ path: String?, body: () -> Void) {
-        let defaults = UserDefaults.standard
-        let original = defaults.string(forKey: ConfigFileEditor.editorDefaultsKey)
-        defer {
-            if let original {
-                defaults.set(original, forKey: ConfigFileEditor.editorDefaultsKey)
-            } else {
-                defaults.removeObject(forKey: ConfigFileEditor.editorDefaultsKey)
-            }
-        }
-        if let path {
-            defaults.set(path, forKey: ConfigFileEditor.editorDefaultsKey)
-        } else {
-            defaults.removeObject(forKey: ConfigFileEditor.editorDefaultsKey)
-        }
-        body()
+    private func withStoredEditorPath(_ path: String?, body: (PortablePreferences) -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tfx-editor-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "tfx-editor-test-\(UUID().uuidString)"
+        let legacyDefaults = try #require(UserDefaults(suiteName: suite))
+        defer { legacyDefaults.removePersistentDomain(forName: suite) }
+
+        let preferences = PortablePreferences(
+            fileURL: directory.appendingPathComponent("state.plist"),
+            legacyDefaults: legacyDefaults,
+            legacyDomainName: suite
+        )
+        preferences.set(path, forKey: ConfigFileEditor.editorDefaultsKey)
+        body(preferences)
     }
 
     @Test
-    func unsetEditorFallsBackToSystemDefault() {
-        withStoredEditorPath(nil) {
-            #expect(ConfigFileEditor.configuredEditorURL == nil)
-        }
-    }
-
-    @Test
-    func deletedEditorFallsBackToSystemDefault() {
-        withStoredEditorPath("/Applications/NoSuchEditor.app") {
-            #expect(ConfigFileEditor.configuredEditorURL == nil)
+    func unsetEditorFallsBackToSystemDefault() throws {
+        try withStoredEditorPath(nil) { preferences in
+            #expect(ConfigFileEditor.configuredEditorURL(preferences: preferences) == nil)
         }
     }
 
     @Test
-    func existingEditorIsUsed() {
+    func deletedEditorFallsBackToSystemDefault() throws {
+        try withStoredEditorPath("/Applications/NoSuchEditor.app") { preferences in
+            #expect(ConfigFileEditor.configuredEditorURL(preferences: preferences) == nil)
+        }
+    }
+
+    @Test
+    func existingEditorIsUsed() throws {
         let textEdit = "/System/Applications/TextEdit.app"
-        withStoredEditorPath(textEdit) {
-            #expect(ConfigFileEditor.configuredEditorURL?.path == textEdit)
+        try withStoredEditorPath(textEdit) { preferences in
+            #expect(ConfigFileEditor.configuredEditorURL(preferences: preferences)?.path == textEdit)
         }
     }
 }

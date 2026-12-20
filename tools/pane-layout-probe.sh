@@ -4,13 +4,8 @@
 # and read back the resulting layout state, so changes can be
 # verified without manual UI interaction.
 #
-# Strategy: `@AppStorage` flags are backed by `UserDefaults`, and
-# SwiftUI's `@AppStorage` observes the same `UserDefaults` key. So
-# `defaults write <bundle> <key> -bool <value>` from another process
-# is picked up by tfx via `UserDefaults.didChangeNotification` and
-# fires the same `.onChange` handlers as a UI toggle. This avoids the
-# Accessibility-permission requirement that `osascript` keystrokes
-# need.
+# Strategy: edit state.plist beside the Debug app while tfx is stopped,
+# then relaunch with --restore to apply the saved layout.
 #
 # Window-resize scenarios still require Accessibility, so they are
 # split out into `scenario_resize` (skipped by default).
@@ -27,7 +22,6 @@
 
 set -u
 
-BUNDLE_ID="org.spumoni.tfx"
 SCHEME="tfx"
 LOG_PATH="/tmp/tfx-pane-layout.log"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,11 +48,14 @@ quit_tfx() {
 }
 
 reset_defaults() {
-    defaults delete "$BUNDLE_ID" "$KEY_FOLDER_W" 2>/dev/null || true
-    defaults delete "$BUNDLE_ID" "$KEY_PREVIEW_W" 2>/dev/null || true
-    defaults delete "$BUNDLE_ID" "$KEY_FOLDER_V" 2>/dev/null || true
-    defaults delete "$BUNDLE_ID" "$KEY_PREVIEW_V" 2>/dev/null || true
-    defaults delete "$BUNDLE_ID" "$KEY_SPLIT_V" 2>/dev/null || true
+    local app
+    app="$(derived_app_path)"
+    if [[ ! -f "$(dirname "$app")/state.plist" ]]; then
+        # Let the app migrate legacy UI state before resetting layout keys.
+        launch_app
+        quit_tfx
+    fi
+    state_plist reset "$KEY_FOLDER_W" "$KEY_PREVIEW_W" "$KEY_FOLDER_V" "$KEY_PREVIEW_V" "$KEY_SPLIT_V"
 }
 
 build_app() {
@@ -78,39 +75,67 @@ launch_app() {
     local app
     app="$(derived_app_path)"
     rm -f "$LOG_PATH"
-    TFX_PANE_LAYOUT_LOGS=1 "$app/Contents/MacOS/tfx" >"$LOG_PATH" 2>&1 &
+    TFX_PANE_LAYOUT_LOGS=1 "$app/Contents/MacOS/tfx" --restore >"$LOG_PATH" 2>&1 &
     sleep 2
 }
 
-# Read a Bool default, defaulting to a fallback string when absent
+# State keys are literal dictionary keys, including dots. Write a private
+# replacement file atomically while tfx is stopped.
+state_plist() {
+    local app
+    app="$(derived_app_path)"
+    python3 - "$(dirname "$app")/state.plist" "$@" <<'PYTHON'
+import os
+import plistlib
+import sys
+import tempfile
+
+path, operation, *args = sys.argv[1:]
+try:
+    with open(path, 'rb') as stream:
+        state = plistlib.load(stream)
+except FileNotFoundError:
+    state = {}
+
+if operation == 'read':
+    value = state.get(args[0], args[1])
+    print(int(value) if isinstance(value, bool) else value)
+    sys.exit(0)
+if operation == 'reset':
+    for key in args:
+        state.pop(key, None)
+elif operation == 'set':
+    state[args[0]] = args[1] == 'true'
+else:
+    sys.exit('Unknown state operation')
+
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+try:
+    with os.fdopen(fd, 'wb') as stream:
+        plistlib.dump(state, stream)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYTHON
+}
+
 read_bool_default() {
-    local key="$1"
-    local fallback="$2"
-    local value
-    value=$(defaults read "$BUNDLE_ID" "$key" 2>/dev/null) || value="$fallback"
-    echo "$value"
+    state_plist read "$1" "$2"
 }
 
 read_num_default() {
-    local key="$1"
-    local fallback="$2"
-    local value
-    value=$(defaults read "$BUNDLE_ID" "$key" 2>/dev/null) || value="$fallback"
-    echo "$value"
+    state_plist read "$1" "$2"
 }
 
 # Toggle a Bool default and wait for the app to react.
 #
-# IMPORTANT: SwiftUI's `@AppStorage` does NOT reliably observe
-# UserDefaults changes made by another process. So flipping a flag
-# here doesn't actually move the running app's UI. To deterministically
-# test the new state, this helper quits the app, writes the default,
-# then re-launches — making the change visible at startup.
+# The helper quits the app before changing its state file, then relaunches.
 set_bool_default() {
     local key="$1"
     local value="$2"
     quit_tfx
-    defaults write "$BUNDLE_ID" "$key" -bool "$value"
+    state_plist set "$key" "$value" || return
     launch_app
 }
 
@@ -153,7 +178,7 @@ print_state() {
         "$(read_bool_default "$KEY_PREVIEW_V" "1")" \
         "$(read_bool_default "$KEY_SPLIT_V" "0")"
     echo -e "${DIM}stored widths (effective):${NC}"
-    # When the key isn't in UserDefaults yet, report the compile-
+    # When the key isn't in state.plist yet, report the compile-
     # time defaults so the displayed value is always a usable
     # number, never a fallback string.
     printf "  folder=%s  preview=%s\n" \
@@ -177,30 +202,30 @@ scenario_reset_and_launch() {
 
 scenario_preview_toggle() {
     print_state "before preview toggle"
-    echo -e "${GREEN}>> defaults write isPreviewVisible=false${NC}"
+    echo -e "${GREEN}>> state.plist: isPreviewVisible=false${NC}"
     set_bool_default "$KEY_PREVIEW_V" false
     print_state "after preview OFF"
-    echo -e "${GREEN}>> defaults write isPreviewVisible=true${NC}"
+    echo -e "${GREEN}>> state.plist: isPreviewVisible=true${NC}"
     set_bool_default "$KEY_PREVIEW_V" true
     print_state "after preview ON"
 }
 
 scenario_folder_toggle() {
     print_state "before folder toggle"
-    echo -e "${GREEN}>> defaults write isFolderTreeVisible=false${NC}"
+    echo -e "${GREEN}>> state.plist: isFolderTreeVisible=false${NC}"
     set_bool_default "$KEY_FOLDER_V" false
     print_state "after folder OFF"
-    echo -e "${GREEN}>> defaults write isFolderTreeVisible=true${NC}"
+    echo -e "${GREEN}>> state.plist: isFolderTreeVisible=true${NC}"
     set_bool_default "$KEY_FOLDER_V" true
     print_state "after folder ON"
 }
 
 scenario_split_toggle() {
     print_state "before split toggle"
-    echo -e "${GREEN}>> defaults write isSplitViewVisible=true${NC}"
+    echo -e "${GREEN}>> state.plist: isSplitViewVisible=true${NC}"
     set_bool_default "$KEY_SPLIT_V" true
     print_state "after split ON"
-    echo -e "${GREEN}>> defaults write isSplitViewVisible=false${NC}"
+    echo -e "${GREEN}>> state.plist: isSplitViewVisible=false${NC}"
     set_bool_default "$KEY_SPLIT_V" false
     print_state "after split OFF"
 }

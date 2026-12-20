@@ -22,11 +22,11 @@ extension FileBrowserFolderSupport {
 
     static func loadPinnedFolders(key: String) -> [URL] {
         let paths: [String]
-        if let savedPaths = UserDefaults.standard.stringArray(forKey: key) {
+        if let savedPaths = PortablePreferences.shared.stringArray(forKey: key) {
             paths = savedPaths
         } else {
             paths = defaultPinnedFolders().map(\.path)
-            UserDefaults.standard.set(paths, forKey: key)
+            PortablePreferences.shared.set(paths, forKey: key)
         }
         var seen = Set<URL>()
 
@@ -36,7 +36,7 @@ extension FileBrowserFolderSupport {
     }
 
     static func savePinnedFolders(_ pinnedFolders: [URL], key: String) {
-        UserDefaults.standard.set(pinnedFolders.map(\.path), forKey: key)
+        PortablePreferences.shared.set(pinnedFolders.map(\.path), forKey: key)
         NotificationCenter.default.post(name: .pinnedFoldersDidChange, object: nil)
     }
 

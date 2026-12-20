@@ -11,18 +11,18 @@ struct TerminalFileManagerView: View {
     @StateObject var leftModel: FileBrowserModel
     @StateObject var rightModel: FileBrowserModel
     @StateObject var terminalModel: BuiltInTerminalModel
-    @AppStorage("TerminalFileManager.isPreviewVisible") var isPreviewVisible = true
-    @AppStorage("TerminalFileManager.isSplitViewVisible") var isSplitViewVisible = false
-    @AppStorage("TerminalFileManager.isFolderTreeVisible") var isFolderTreeVisible = true
-    @AppStorage("TerminalFileManager.isTerminalPaneVisible") var isTerminalPaneVisible = false
-    @AppStorage("TerminalFileManager.terminalPaneHeight") var terminalPaneHeight = TerminalFileManagerLayout.defaultTerminalPaneHeight
-    @AppStorage("TerminalFileManager.activePane") var activePaneRawValue = BrowserPaneID.left.rawValue
-    @AppStorage("TerminalFileManager.activeArea") var activeAreaRawValue = ActiveArea.files.rawValue
-    @AppStorage("TerminalFileManager.folderTreeWidth") var folderTreeWidth = TerminalFileManagerLayout.defaultFolderTreeWidth
-    @AppStorage("TerminalFileManager.previewWidth") var previewWidth = TerminalFileManagerLayout.defaultPreviewPaneWidth
-    @AppStorage("TerminalFileManager.fileNameColumnWidth") var fileNameColumnWidth = TerminalFileManagerLayout.defaultFileNameColumnWidth
-    @AppStorage("TerminalFileManager.fileColumnWidths") var fileColumnWidthsRaw = ""
-    @AppStorage("TerminalFileManager.fileColumnConfiguration") var fileColumnConfigurationRaw = FileListColumnConfiguration.defaultRawValue
+    @PortableStorage("TerminalFileManager.isPreviewVisible") var isPreviewVisible = true
+    @PortableStorage("TerminalFileManager.isSplitViewVisible") var isSplitViewVisible = false
+    @PortableStorage("TerminalFileManager.isFolderTreeVisible") var isFolderTreeVisible = true
+    @PortableStorage("TerminalFileManager.isTerminalPaneVisible") var isTerminalPaneVisible = false
+    @PortableStorage("TerminalFileManager.terminalPaneHeight") var terminalPaneHeight = TerminalFileManagerLayout.defaultTerminalPaneHeight
+    @PortableStorage("TerminalFileManager.activePane") var activePaneRawValue = BrowserPaneID.left.rawValue
+    @PortableStorage("TerminalFileManager.activeArea") var activeAreaRawValue = ActiveArea.files.rawValue
+    @PortableStorage("TerminalFileManager.folderTreeWidth") var folderTreeWidth = TerminalFileManagerLayout.defaultFolderTreeWidth
+    @PortableStorage("TerminalFileManager.previewWidth") var previewWidth = TerminalFileManagerLayout.defaultPreviewPaneWidth
+    @PortableStorage("TerminalFileManager.fileNameColumnWidth") var fileNameColumnWidth = TerminalFileManagerLayout.defaultFileNameColumnWidth
+    @PortableStorage("TerminalFileManager.fileColumnWidths") var fileColumnWidthsRaw = ""
+    @PortableStorage("TerminalFileManager.fileColumnConfiguration") var fileColumnConfigurationRaw = FileListColumnConfiguration.defaultRawValue
     @StateObject private var openDirectoryRouter = AppOpenDirectoryRouter.shared
     @State var leftTabs: [FilePaneTab]
     @State var rightTabs: [FilePaneTab]
@@ -48,7 +48,7 @@ struct TerminalFileManagerView: View {
     @EnvironmentObject var userCommandStore: UserCommandStore
 
     init(launchArguments: AppLaunchArguments.Parsed = AppLaunchArguments.parse()) {
-        let defaults = UserDefaults.standard
+        let defaults = PortablePreferences.shared
         var launchConfiguration = (try? AppLaunchConfigurationLoader.load()) ?? .default
         if let startupLayout = launchArguments.startupLayout {
             launchConfiguration.startupLayout = startupLayout
@@ -131,7 +131,7 @@ struct TerminalFileManagerView: View {
         // to clobber the user's in-session pane toggles every
         // time they switched away from and back to the app.
         // Precedence: command-line flag > config.toml >
-        // previously saved @AppStorage value (unchanged).
+        // previously saved @PortableStorage value (unchanged).
         Self.applyStartupOverridesIfNeeded(
             defaults: defaults,
             initialSplitViewVisible: initialSplitViewVisible,
@@ -142,7 +142,7 @@ struct TerminalFileManagerView: View {
 
     private static var hasAppliedStartupOverrides = false
     private static func applyStartupOverridesIfNeeded(
-        defaults: UserDefaults,
+        defaults: PortablePreferences,
         initialSplitViewVisible: Bool,
         launchArguments: AppLaunchArguments.Parsed,
         launchConfiguration: AppLaunchConfiguration
@@ -563,7 +563,7 @@ struct TerminalFileManagerView: View {
 
     private func onPaneDirectoryChange(_ paneID: BrowserPaneID) {
         let paneModel = modelForPane(paneID)
-        UserDefaults.standard.set(paneModel.currentDirectory.path, forKey: "TerminalFileManager.\(paneID.rawValue)Directory")
+        PortablePreferences.shared.set(paneModel.currentDirectory.path, forKey: "TerminalFileManager.\(paneID.rawValue)Directory")
         updateActiveTabDirectory(paneModel.currentDirectory, for: paneID)
         isSearchFocused = false
     }
@@ -612,8 +612,8 @@ struct TerminalFileManagerView: View {
             queue: .main
         ) { _ in
             let key = "TerminalFileManager.isPreviewVisible"
-            let current = UserDefaults.standard.object(forKey: key) as? Bool ?? true
-            UserDefaults.standard.set(!current, forKey: key)
+            let current = PortablePreferences.shared.object(forKey: key) as? Bool ?? true
+            PortablePreferences.shared.set(!current, forKey: key)
         }
         center.addObserver(
             forName: Notification.Name("org.spumoni.tfx.debug.toggleFolder"),
@@ -621,8 +621,8 @@ struct TerminalFileManagerView: View {
             queue: .main
         ) { _ in
             let key = "TerminalFileManager.isFolderTreeVisible"
-            let current = UserDefaults.standard.object(forKey: key) as? Bool ?? true
-            UserDefaults.standard.set(!current, forKey: key)
+            let current = PortablePreferences.shared.object(forKey: key) as? Bool ?? true
+            PortablePreferences.shared.set(!current, forKey: key)
         }
     }
 

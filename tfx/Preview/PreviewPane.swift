@@ -23,7 +23,7 @@ struct PreviewPane: View {
     /// `detectExternalImages`; the "load external images" button only
     /// appears for files in this set.
     @State private var markdownURLsWithExternalImages: Set<URL> = []
-    @AppStorage("Preview.showsRawSource") private var showsRawSource = false
+    @PortableStorage("Preview.showsRawSource") private var showsRawSource = false
     private let maxActiveMultiPreviews = 3
     private let primaryPreviewDelayNanoseconds: UInt64 = 120_000_000
     @Environment(\.design) private var design

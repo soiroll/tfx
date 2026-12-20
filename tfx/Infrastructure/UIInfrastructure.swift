@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 enum PerformanceTrace {
-    /// `UserDefaults` key the Developer menu and `@AppStorage` bindings share.
+    /// Portable state key shared by the Developer menu and `@PortableStorage` bindings.
     /// `TFX_PERFORMANCE_LOGS=1` in the environment is honored independently —
     /// it takes precedence for CI / scripted runs so the in-app toggle does
     /// not have to be flipped first.
@@ -18,7 +18,7 @@ enum PerformanceTrace {
         if ProcessInfo.processInfo.environment["TFX_PERFORMANCE_LOGS"] == "1" {
             return true
         }
-        return UserDefaults.standard.bool(forKey: userDefaultsKey)
+        return PortablePreferences.shared.bool(forKey: userDefaultsKey)
     }
 
     nonisolated static func log(_ label: String, startedAt start: UInt64, detail: String = "") {
@@ -33,6 +33,16 @@ enum PerformanceTrace {
 struct WindowFrameAutosaver: NSViewRepresentable {
     let name: String
     var allowsTransparency = false
+    private static let restoredWindows = NSHashTable<NSWindow>.weakObjects()
+
+    static func restoreFrameIfNeeded(on window: NSWindow, name: String) {
+        guard !restoredWindows.contains(window) else { return }
+        restoredWindows.add(window)
+        _ = window.setFrameAutosaveName("")
+        if let descriptor = PortablePreferences.shared.string(forKey: "NSWindow Frame \(name)") {
+            window.setFrame(from: descriptor)
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -41,7 +51,6 @@ struct WindowFrameAutosaver: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
         DispatchQueue.main.async {
-            view.window?.setFrameAutosaveName(name)
             configureWindow(view.window, coordinator: context.coordinator)
         }
         return view
@@ -49,7 +58,6 @@ struct WindowFrameAutosaver: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
-            nsView.window?.setFrameAutosaveName(name)
             configureWindow(nsView.window, coordinator: context.coordinator)
         }
     }
@@ -57,6 +65,8 @@ struct WindowFrameAutosaver: NSViewRepresentable {
     private func configureWindow(_ window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
 
+        Self.restoreFrameIfNeeded(on: window, name: name)
+        coordinator.installFrameAutosave(on: window, name: name)
         window.isOpaque = !allowsTransparency
         window.backgroundColor = allowsTransparency ? .clear : .windowBackgroundColor
         coordinator.installTitlebarDoubleClick(on: window)
@@ -68,6 +78,8 @@ struct WindowFrameAutosaver: NSViewRepresentable {
     /// delegate concern, they're a function of the layout state.
     final class Coordinator: NSObject {
         private weak var window: NSWindow?
+        private weak var observedWindow: NSWindow?
+        private var frameKey = ""
         private weak var installedTitlebarView: NSView?
         private lazy var doubleClickRecognizer: NSClickGestureRecognizer = {
             let recognizer = NSClickGestureRecognizer(
@@ -77,6 +89,39 @@ struct WindowFrameAutosaver: NSViewRepresentable {
             recognizer.numberOfClicksRequired = 2
             return recognizer
         }()
+
+        func installFrameAutosave(on window: NSWindow, name: String) {
+            guard observedWindow !== window else { return }
+            NotificationCenter.default.removeObserver(self)
+            observedWindow = window
+            frameKey = "NSWindow Frame \(name)"
+            let notifications = NotificationCenter.default
+            for event in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                notifications.addObserver(self, selector: #selector(frameChanged(_:)), name: event, object: window)
+            }
+            notifications.addObserver(self, selector: #selector(saveFrameImmediately(_:)), name: NSWindow.willCloseNotification, object: window)
+            notifications.addObserver(self, selector: #selector(saveFrameImmediately(_:)), name: NSApplication.willTerminateNotification, object: nil)
+            scheduleFrameSave()
+        }
+
+        @objc private func frameChanged(_ notification: Notification) {
+            scheduleFrameSave()
+        }
+
+        private func scheduleFrameSave() {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveFrame), object: nil)
+            perform(#selector(saveFrame), with: nil, afterDelay: 0.2)
+        }
+
+        @objc private func saveFrameImmediately(_ notification: Notification) {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveFrame), object: nil)
+            saveFrame()
+        }
+
+        @objc private func saveFrame() {
+            guard let observedWindow, !observedWindow.styleMask.contains(.fullScreen) else { return }
+            PortablePreferences.shared.set(observedWindow.frameDescriptor, forKey: frameKey)
+        }
 
         func installTitlebarDoubleClick(on window: NSWindow) {
             self.window = window
