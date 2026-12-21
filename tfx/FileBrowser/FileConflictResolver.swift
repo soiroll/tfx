@@ -68,7 +68,7 @@ enum FileConflictResolver {
         if operation == .move,
            resolvedDirectoryPath == resolvedSourcePath
             || resolvedDirectoryPath.hasPrefix(resolvedSourcePath + "/") {
-            FileOperationPrompt.showCannotMoveIntoItself(itemName: sourceURL.lastPathComponent)
+            onMain { FileOperationPrompt.showCannotMoveIntoItself(itemName: sourceURL.lastPathComponent) }
             return .cancel
         }
 
@@ -99,7 +99,7 @@ enum FileConflictResolver {
         if let batchResolution {
             resolution = batchResolution
         } else {
-            let choice = FileOperationPrompt.conflictResolutionChoice(fileName: destinationURL.lastPathComponent)
+            let choice = onMain { FileOperationPrompt.conflictResolutionChoice(fileName: destinationURL.lastPathComponent) }
             resolution = choice.resolution
             if choice.appliesToAll {
                 batchResolution = resolution
@@ -129,6 +129,11 @@ enum FileConflictResolver {
         case .cancel:
             return .cancel
         }
+    }
+
+    private static func onMain<T>(_ action: () -> T) -> T {
+        if Thread.isMainThread { return action() }
+        return DispatchQueue.main.sync(execute: action)
     }
 
     static func uniqueDestination(

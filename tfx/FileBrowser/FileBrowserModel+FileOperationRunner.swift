@@ -42,8 +42,14 @@ extension FileBrowserModel {
     func runFileOperation(
         kind: FileOperationProgressViewModel.Kind,
         requests: [FileOperationRequest],
+        preparedOperation: FileOperationProgressViewModel? = nil,
         completion: @escaping (_ added: [URL], _ removedFromSource: [URL]) -> Void
     ) {
+        guard preparedOperation != nil || FileOperationRegistry.shared.canAcceptOperation() else {
+            show(SafeFileCopierError.operationBusy)
+            completion([], [])
+            return
+        }
         // The byte tally happens on the background queue below —
         // it walks every source tree, which for a 100k-file
         // folder or a slow network volume takes long enough to
@@ -51,7 +57,7 @@ extension FileBrowserModel {
         // total; `Progress` is KVO-safe to update from any
         // thread and the card simply shows a fuller picture once
         // the tally lands.
-        let progress = Progress(totalUnitCount: 1)
+        let progress = preparedOperation?.progress ?? Progress(totalUnitCount: 1)
         progress.kind = .file
         // `Progress.FileOperationKind` defines `.copying` and
         // `.downloading` but not `.moving`; pick the closest
@@ -59,11 +65,22 @@ extension FileBrowserModel {
         // from `FileOperationProgressViewModel.kind` anyway.
         progress.fileOperationKind = .copying
         // The current file URL is updated per-item below.
-        let viewModel = FileOperationProgressViewModel(kind: kind, progress: progress)
+        let viewModel = preparedOperation ?? FileOperationProgressViewModel(kind: kind, progress: progress)
+        viewModel.sourceURLs = requests.map(\.sourceURL)
+        viewModel.destinationURLs = requests.map(\.destinationURL)
+        let originModelID = modelID
+        let affectedDirectories = Set(requests.flatMap {
+            [$0.sourceURL.deletingLastPathComponent(), $0.destinationURL.deletingLastPathComponent()]
+        })
         let shouldRemoveSource = kind == .moving
-        activeOperations.append(viewModel)
+        if preparedOperation == nil { activeOperations.append(viewModel) }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        FileOperationRegistry.shared.enqueue { [weak self] in
+            DispatchQueue.main.async { viewModel.setState(.running) }
+            var errors: [String] = []
+            var hasUnknownState = false
+            var unknownSources = Set<URL>()
+            var itemErrors: [URL: String] = [:]
             // Pre-flight: tally per-request byte sizes so the
             // progress bar reflects actual work rather than item
             // count, and so the same-volume move fast path can
@@ -100,6 +117,12 @@ extension FileBrowserModel {
             }
             if cancelledDuringPreflight || progress.isCancelled {
                 DispatchQueue.main.async { [weak self] in
+                    viewModel.setItemResults(requests.map {
+                        FileOperationItemResult(sourceURL: $0.sourceURL, destinationURL: $0.destinationURL,
+                            outcome: .notMoved, message: nil)
+                    })
+                    viewModel.finish(state: .cancelled, errors: [])
+                    FileOperationRegistry.shared.unregister(viewModel)
                     self?.activeOperations.removeAll { $0 === viewModel }
                     completion([], [])
                 }
@@ -123,7 +146,12 @@ extension FileBrowserModel {
 
                 do {
                     let scoped = source.startAccessingSecurityScopedResource()
+                    let destinationDirectory = destURL.deletingLastPathComponent()
+                    let destinationScoped = destinationDirectory.startAccessingSecurityScopedResource()
                     defer {
+                        if destinationScoped {
+                            destinationDirectory.stopAccessingSecurityScopedResource()
+                        }
                         if scoped {
                             source.stopAccessingSecurityScopedResource()
                         }
@@ -137,17 +165,22 @@ extension FileBrowserModel {
                         continue
                     }
 
+                    try SafeFileCopier.validateSource(source, expected: request.expectedSource)
+
                     // Same-volume moves go through `moveItem` — an
                     // atomic rename that keeps metadata.
                     // Cross-volume moves verify both trees before removing the original.
                     if shouldRemoveSource,
                        FileBrowserFileOperations.urlsShareVolume(source, destURL) {
-                        try FileBrowserFileOperations.transferItem(
-                            from: source,
-                            to: destURL,
-                            operation: .move,
-                            replacingExisting: request.shouldReplaceDestination, expectedReplacement: request.expectedReplacement
-                        )
+                        try SafeFileCopier.withMutationLock {
+                            try SafeFileCopier.validateSource(source, expected: request.expectedSource)
+                            try FileBrowserFileOperations.transferItem(
+                                from: source,
+                                to: destURL,
+                                operation: .move,
+                                replacingExisting: request.shouldReplaceDestination, expectedReplacement: request.expectedReplacement
+                            )
+                        }
                         progress.completedUnitCount += requestSizes[requestIndex]
                         added.append(destURL)
                         removed.append(source)
@@ -156,7 +189,8 @@ extension FileBrowserModel {
 
                     let snapshot = try SafeFileCopier.publishCopy(
                         from: source, to: destURL,
-                        replacing: request.shouldReplaceDestination, progress: progress, requireMoveSafe: shouldRemoveSource, expectedReplacement: request.expectedReplacement
+                        replacing: request.shouldReplaceDestination, progress: progress, requireMoveSafe: shouldRemoveSource,
+                        expectedReplacement: request.expectedReplacement, expectedSource: request.expectedSource
                     )
                     added.append(destURL)
                     if shouldRemoveSource {
@@ -171,17 +205,47 @@ extension FileBrowserModel {
                 } catch SafeFileCopierError.cancelled {
                     break
                 } catch {
+                    itemErrors[source] = error.localizedDescription
+                    errors.append("\(source.path) → \(destURL.path): \(error.localizedDescription)")
+                    if let failure = error as? SafeFileCopierError, case .recoveryRequired = failure {
+                        hasUnknownState = true
+                        unknownSources.insert(source)
+                    }
                     DispatchQueue.main.async { [weak self] in
                         self?.show(error)
                     }
                 }
             }
+            let itemResults = requests.map { request in
+                let outcome: FileOperationItemResult.Outcome
+                if unknownSources.contains(request.sourceURL) { outcome = .unknown }
+                else if removed.contains(request.sourceURL) { outcome = .moved }
+                else if added.contains(request.destinationURL) { outcome = .copied }
+                else { outcome = .notMoved }
+                return FileOperationItemResult(sourceURL: request.sourceURL, destinationURL: request.destinationURL,
+                    outcome: outcome, message: itemErrors[request.sourceURL])
+            }
+            let finalErrors = errors
+            let unknown = hasUnknownState
+            let completedAdded = added
+            let completedRemoved = removed
 
             DispatchQueue.main.async { [weak self] in
                 // Remove only this operation's card — another
                 // operation started meanwhile keeps its own.
+                let state: FileOperationProgressViewModel.State
+                if unknown { state = .unknown }
+                else if !completedAdded.isEmpty && (!finalErrors.isEmpty || progress.isCancelled) { state = .partialSuccess }
+                else if !finalErrors.isEmpty { state = .failed }
+                else if progress.isCancelled { state = .cancelled }
+                else { state = .completed }
+                FileOperationNotifier.notifyDirectoriesChanged(Array(affectedDirectories),
+                    removedURLs: completedRemoved, originModelID: originModelID)
+                viewModel.setItemResults(itemResults)
+                viewModel.finish(state: state, errors: finalErrors)
+                FileOperationRegistry.shared.unregister(viewModel)
                 self?.activeOperations.removeAll { $0 === viewModel }
-                completion(added, removed)
+                completion(completedAdded, completedRemoved)
             }
         }
     }

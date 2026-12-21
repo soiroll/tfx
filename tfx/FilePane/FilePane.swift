@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FilePane: View {
+    @ObservedObject private var operationRegistry = FileOperationRegistry.shared
     @ObservedObject var model: FileBrowserModel
     let paneID: BrowserPaneID
     let isActivePane: Bool
@@ -153,20 +154,26 @@ struct FilePane: View {
                     lineWidth: model.isPaneDropTarget ? 3 : 0
                 )
         )
-        // Inline progress cards for long-running copy / move
-        // operations. Pinned to the bottom of the pane (above the
-        // status line) so they don't fight with the file list for
-        // vertical real estate, and only render while
-        // `activeOperations` is non-empty. One card per
-        // concurrent operation, each with its own Cancel.
         .overlay(alignment: .bottom) {
-            if !model.activeOperations.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(model.activeOperations) { op in
-                        FileOperationProgressCard(operation: op)
+            if isActivePane && !operationRegistry.visibleOperations.isEmpty {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(operationRegistry.visibleOperations.filter { !$0.state.isFinished }) { op in
+                            FileOperationProgressCard(operation: op)
+                        }
+                        DisclosureGroup("Operation history") {
+                            ForEach(operationRegistry.visibleOperations.filter { $0.state.isFinished }) { op in
+                                FileOperationProgressCard(operation: op)
+                            }
+                            Button("Clear history") {
+                                operationRegistry.dismissFinished()
+                            }
+                        }
                     }
+                    .padding(10)
                 }
-                .padding(10)
+                .frame(maxHeight: 240)
+                .background(theme.statusLineBackground)
             }
         }
         .onAppear {

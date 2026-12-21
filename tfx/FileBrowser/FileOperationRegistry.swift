@@ -1,45 +1,99 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import Combine
 
-/// Process-wide registry of in-flight file operations. The
-/// app-delegate consults it on terminate so a quit during a
-/// long copy / move surfaces a confirmation alert instead of
-/// silently killing the operation and leaving partial files
-/// behind. Each `FileBrowserModel` registers / un-registers its
-/// `activeOperation` here as it starts / completes.
-///
-/// Not annotated with `@MainActor` so it can be called from the
-/// model's `didSet` hook without forcing every caller into the
-/// main actor: in practice all entry points (didSet, app
-/// delegate's `applicationShouldTerminate`, the Cancel button)
-/// already run on the main thread, and we serialize internal
-/// state via `lock` to be safe.
-final class FileOperationRegistry: @unchecked Sendable {
+/// Process-wide ownership of queued and running transfers and their recent results.
+/// Registration and completion run on the main thread. The lock protects admission
+/// and snapshots, and published UI state is updated after releasing the lock.
+/// Closing a pane leaves its jobs registered until their worker completes.
+final class FileOperationRegistry: ObservableObject, @unchecked Sendable {
     static let shared = FileOperationRegistry()
 
+    @Published private(set) var visibleOperations: [FileOperationProgressViewModel] = []
     private let lock = NSLock()
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "tfx.fileOperations"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private var terminationApplication: NSApplication?
+    private var pendingPreparations = 0
+    private(set) var history: [FileOperationProgressViewModel] = []
     private var operations: [ObjectIdentifier: FileOperationProgressViewModel] = [:]
 
     var hasActiveOperation: Bool {
         lock.lock(); defer { lock.unlock() }
-        return !operations.isEmpty
+        return !operations.isEmpty || pendingPreparations > 0
     }
 
     func register(_ operation: FileOperationProgressViewModel) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         operations[ObjectIdentifier(operation)] = operation
+        let snapshot = Array(operations.values) + history
+        lock.unlock()
+        visibleOperations = snapshot
     }
 
     func unregister(_ operation: FileOperationProgressViewModel) {
-        lock.lock(); defer { lock.unlock() }
-        operations.removeValue(forKey: ObjectIdentifier(operation))
+        lock.lock()
+        guard operations.removeValue(forKey: ObjectIdentifier(operation)) != nil else {
+            lock.unlock()
+            return
+        }
+        if !history.contains(where: { $0 === operation }) {
+            history.append(operation)
+            if history.count > 100 { history.removeFirst(history.count - 100) }
+        }
+        let snapshot = Array(operations.values) + history
+        let application = operations.isEmpty && pendingPreparations == 0 ? terminationApplication : nil
+        if application != nil { terminationApplication = nil }
+        lock.unlock()
+        visibleOperations = snapshot
+        application?.reply(toApplicationShouldTerminate: true)
     }
 
-    /// Cancel every running operation. Returns immediately; the
-    /// underlying copy threads stop at their next chunk
-    /// boundary and remove any partial destination file before
-    /// the progress view model deregisters itself.
+    func dismissFinished() {
+        lock.lock()
+        history.removeAll()
+        let snapshot = Array(operations.values)
+        lock.unlock()
+        visibleOperations = snapshot
+    }
+
+    /// Admission is checked on the main thread before retaining a job's requests.
+    func canAcceptOperation() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return terminationApplication == nil && operations.count < 34
+    }
+
+    func beginPreparation() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard terminationApplication == nil, pendingPreparations < 32 else { return false }
+        pendingPreparations += 1
+        return true
+    }
+
+    func endPreparation() {
+        lock.lock()
+        pendingPreparations -= 1
+        let application = operations.isEmpty && pendingPreparations == 0 ? terminationApplication : nil
+        if application != nil { terminationApplication = nil }
+        lock.unlock()
+        application?.reply(toApplicationShouldTerminate: true)
+    }
+
+    var isTerminating: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return terminationApplication != nil
+    }
+
+    func enqueue(_ work: @escaping @Sendable () -> Void) {
+        queue.addOperation(work)
+    }
+
     func cancelAll() {
         lock.lock()
         let snapshot = Array(operations.values)
@@ -49,35 +103,24 @@ final class FileOperationRegistry: @unchecked Sendable {
         }
     }
 
-    /// Quit-blocker invoked from `applicationShouldTerminate`.
-    /// Shows a confirmation alert when a file operation is in
-    /// flight and lets the user either quit immediately —
-    /// accepting that the destination may end up with partial
-    /// files — or stay in the app to wait it out.
-    ///
-    /// The "Quit Anyway" path requests cancellation as a courtesy
-    /// (so the background thread stops issuing further writes
-    /// once it notices the flag) but does NOT wait for the
-    /// cleanup loop to finish. Waiting would risk wedging the
-    /// quit if the in-progress chunk is stuck on a coordinator
-    /// block or a slow filesystem syscall.
+    /// Keep the process alive until cancellation reaches a safe boundary.
     func handleApplicationTerminate(_ application: NSApplication) -> NSApplication.TerminateReply {
         guard hasActiveOperation else { return .terminateNow }
-
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "A file operation is in progress")
-        alert.informativeText = String(localized: "Quitting now will leave partially copied files behind at the destination.")
-        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        alert.informativeText = String(localized: "Cancel operations and quit after files are safely preserved?")
+        alert.addButton(withTitle: String(localized: "Cancel Operations and Quit"))
         alert.addButton(withTitle: String(localized: "Keep Running"))
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            cancelAll()
-            return .terminateNow
-        default:
-            return .terminateCancel
-        }
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        lock.lock()
+        terminationApplication = application
+        let active = !operations.isEmpty || pendingPreparations > 0
+        if !active { terminationApplication = nil }
+        lock.unlock()
+        guard active else { return .terminateNow }
+        cancelAll()
+        return .terminateLater
     }
 }
 

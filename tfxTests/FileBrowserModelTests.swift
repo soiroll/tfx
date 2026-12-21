@@ -357,7 +357,7 @@ struct FileBrowserModelTests {
     }
 
     @Test
-    func inlineRenameRenamesSelectedItem() throws {
+    func inlineRenameRenamesSelectedItem() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -377,6 +377,10 @@ struct FileBrowserModelTests {
 
         model.setInlineNameEditText("renamed.txt")
         model.commitInlineNameEdit()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.primarySelectedItemID != destination, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         #expect(!FileManager.default.fileExists(atPath: source.path))
         #expect(FileManager.default.fileExists(atPath: destination.path))

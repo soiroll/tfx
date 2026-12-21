@@ -78,11 +78,30 @@ struct FileDropOperationResult {
     let affectedDirectories: Set<URL>
 }
 
+struct FileOperationItemResult {
+    enum Outcome { case moved, copied, notMoved, unknown }
+    let sourceURL: URL
+    let destinationURL: URL
+    let outcome: Outcome
+    let message: String?
+}
+
 struct FileOperationRequest {
     let sourceURL: URL
     let destinationURL: URL
     let shouldReplaceDestination: Bool
-    var expectedReplacement: SafeFileCopier.FileStamp? = nil
+    let expectedReplacement: SafeFileCopier.FileStamp?
+    let expectedSource: SafeFileCopier.FileStamp?
+
+    init(sourceURL: URL, destinationURL: URL, shouldReplaceDestination: Bool,
+         expectedReplacement: SafeFileCopier.FileStamp? = nil,
+         expectedSource: SafeFileCopier.FileStamp? = nil) {
+        self.sourceURL = sourceURL
+        self.destinationURL = destinationURL
+        self.shouldReplaceDestination = shouldReplaceDestination
+        self.expectedReplacement = expectedReplacement
+        self.expectedSource = expectedSource ?? SafeFileCopier.currentStamp(sourceURL)
+    }
 }
 
 struct FileMouseRangeSelectionState {

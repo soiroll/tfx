@@ -90,41 +90,22 @@ extension FileBrowserModel {
             return
         }
 
-        let plan: FilePasteOperationPlan
-        do {
-            guard let resolvedPlan = try FileBrowserFileOperations.pasteOperationPlan(
-                FileClipboard(urls: effectiveSources, operation: operation),
-                into: targetDirectory
-            ) else {
+        prepareFileTransfer(
+            FileClipboard(urls: effectiveSources, operation: operation),
+            into: targetDirectory,
+            onDiscard: completion
+        ) { model, plan, preparedOperation in
+            let kind: FileOperationProgressViewModel.Kind = operation == .copy ? .copying : .moving
+            model.runFileOperation(kind: kind, requests: plan.requests, preparedOperation: preparedOperation) { [weak self = model] added, removed in
+                if let self {
+                    let sourceDirectories = Set(sources.map { $0.deletingLastPathComponent().standardizedFileURL })
+                    for dir in sourceDirectories { self.refreshFolderChildren(dir) }
+                    self.refreshFolderChildren(targetDirectory)
+                    self.updateCurrentDirectoryItems(adding: added, removing: removed, selecting: added)
+                    self.notifyDirectoriesChanged(Array(sourceDirectories.union(plan.affectedDirectories)), removedURLs: removed)
+                }
                 completion?()
-                return
             }
-            plan = resolvedPlan
-        } catch {
-            show(error)
-            completion?()
-            return
-        }
-
-        let kind: FileOperationProgressViewModel.Kind = (operation == .copy) ? .copying : .moving
-        runFileOperation(kind: kind, requests: plan.requests) { [weak self] added, removed in
-            guard let self else { return }
-            let sourceDirectories = Set(sources.map { $0.deletingLastPathComponent().standardizedFileURL })
-            for dir in sourceDirectories {
-                self.refreshFolderChildren(dir)
-            }
-            self.refreshFolderChildren(targetDirectory)
-            self.updateCurrentDirectoryItems(
-                adding: added,
-                removing: removed,
-                selecting: added
-            )
-            let affectedDirectories = sourceDirectories.union(plan.affectedDirectories)
-            self.notifyDirectoriesChanged(
-                Array(affectedDirectories),
-                removedURLs: removed
-            )
-            completion?()
         }
     }
 
@@ -273,48 +254,7 @@ extension FileBrowserModel {
     }
 
     func drop(_ sourceURL: URL, to targetDirectory: URL, operation: FileClipboard.Operation, completion: (() -> Void)? = nil) {
-        // Same drop-in-place guard as `runBatchDrop`: if the
-        // dragged URL already lives in the destination folder,
-        // skip the operation so we don't end up with
-        // `name 2.ext` on a same-pane drag-and-release.
-        let targetStandardized = targetDirectory.standardizedFileURL
-        if sourceURL.deletingLastPathComponent().standardizedFileURL == targetStandardized {
-            completion?()
-            return
-        }
-
-        guard confirmSameListingFolderDropIfNeeded(
-            sources: [sourceURL],
-            targetDirectory: targetStandardized,
-            operation: operation
-        ) else {
-            completion?()
-            return
-        }
-
-        do {
-            guard let result = try FileBrowserFileOperations.drop(sourceURL, to: targetDirectory, operation: operation) else { return }
-            refreshFolderChildren(sourceURL.deletingLastPathComponent())
-            refreshFolderChildren(targetDirectory)
-            updateCurrentDirectoryItems(
-                adding: [result.destinationURL],
-                removing: result.removedSourceURL.map { [$0] } ?? [],
-                selecting: [result.destinationURL]
-            )
-            // Pass `removedSourceURL` along so another pane
-            // pointed at the source directory can drop the row
-            // immediately on receiving the notification instead
-            // of waiting for its directory-watcher reload —
-            // gives the cross-pane drag the instant
-            // disappear-from-source feel.
-            notifyDirectoriesChanged(
-                Array(result.affectedDirectories),
-                removedURLs: result.removedSourceURL.map { [$0] } ?? []
-            )
-            completion?()
-        } catch {
-            show(error)
-        }
+        runBatchDrop([sourceURL], to: targetDirectory, operation: operation, completion: completion)
     }
 }
 

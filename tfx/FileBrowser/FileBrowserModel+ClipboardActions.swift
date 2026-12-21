@@ -103,30 +103,86 @@ extension FileBrowserModel {
             clipboard = FileClipboard(urls: clipboard.urls, operation: forcedOperation)
         }
 
-        do {
-            guard let plan = try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: targetDirectory) else { return }
-
-            let kind: FileOperationProgressViewModel.Kind = (clipboard.operation == .copy) ? .copying : .moving
-            let pasteboardGeneration = NSPasteboard.general.changeCount
-            runFileOperation(kind: kind, requests: plan.requests) { [weak self] added, removed in
-                guard let self else { return }
-                if plan.shouldClearClipboard, NSPasteboard.general.changeCount == pasteboardGeneration {
-                    self.setInternalClipboard(nil)
-                    FileBrowserExternalActions.clearPasteboardAfterMovePaste(of: clipboard.urls, expectedChangeCount: pasteboardGeneration)
+        let pasteboardGeneration = NSPasteboard.general.changeCount
+        prepareFileTransfer(clipboard, into: targetDirectory) { model, plan, operation in
+            let kind: FileOperationProgressViewModel.Kind = clipboard.operation == .copy ? .copying : .moving
+            model.runFileOperation(kind: kind, requests: plan.requests, preparedOperation: operation) { [weak self = model] added, removed in
+                // Remove completed sources from the original cut payload so a
+                // later paste cannot repeat them if their paths are recreated.
+                if plan.shouldClearClipboard, !removed.isEmpty,
+                   NSPasteboard.general.changeCount == pasteboardGeneration,
+                   let current = FileBrowserExternalActions.fileClipboardFromPasteboard(),
+                   current.operation == .move,
+                   current.urls.map(\.standardizedFileURL) == clipboard.urls.map(\.standardizedFileURL) {
+                    let moved = Set(removed.map(\.standardizedFileURL))
+                    let remaining = clipboard.urls.filter { !moved.contains($0.standardizedFileURL) }
+                    self?.setInternalClipboard(nil)
+                    if remaining.isEmpty {
+                        FileBrowserExternalActions.clearPasteboardAfterMovePaste(of: clipboard.urls, expectedChangeCount: pasteboardGeneration)
+                    } else {
+                        FileBrowserExternalActions.writeFileURLsToPasteboard(remaining, operation: .move)
+                    }
                 }
+                guard let self else { return }
                 for directory in plan.affectedDirectories {
                     self.refreshFolderChildren(directory)
                 }
-                self.updateCurrentDirectoryItems(
-                    adding: added,
-                    removing: removed,
-                    selecting: added
-                )
+                self.updateCurrentDirectoryItems(adding: added, removing: removed, selecting: added)
                 self.notifyDirectoriesChanged(Array(plan.affectedDirectories), removedURLs: removed)
             }
-        } catch {
-            show(error)
-            reload()
+        }
+    }
+
+    // Planning includes filesystem probes and conflict resolution. Keep probes
+    // off the main thread and retain the captured request until it is submitted.
+    private static let transferPlanningQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "tfx.transfer-planning"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+
+    func prepareFileTransfer(
+        _ clipboard: FileClipboard,
+        into directory: URL,
+        onDiscard: (() -> Void)? = nil,
+        completion: @escaping (FileBrowserModel, FilePasteOperationPlan, FileOperationProgressViewModel) -> Void
+    ) {
+        let queue = Self.transferPlanningQueue
+        guard FileOperationRegistry.shared.canAcceptOperation(), FileOperationRegistry.shared.beginPreparation() else {
+            show(NSError(domain: "tfx.FileTransfer", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: String(localized: "Too many pending file operations. Try again later.")
+            ]))
+            onDiscard?()
+            return
+        }
+        let kind: FileOperationProgressViewModel.Kind = clipboard.operation == .move ? .moving : .copying
+        let operation = FileOperationProgressViewModel(kind: kind, progress: Progress(totalUnitCount: 1))
+        operation.sourceURLs = clipboard.urls
+        operation.destinationURLs = [directory]
+        activeOperations.append(operation)
+        queue.addOperation {
+            let result = Result { try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: directory, progress: operation.progress) }
+            DispatchQueue.main.async {
+                defer { FileOperationRegistry.shared.endPreparation() }
+                func discard(_ state: FileOperationProgressViewModel.State, errors: [String] = []) {
+                    operation.finish(state: state, errors: errors)
+                    self.activeOperations.removeAll { $0 === operation }
+                    onDiscard?()
+                }
+                guard !FileOperationRegistry.shared.isTerminating, !operation.progress.isCancelled else {
+                    discard(.cancelled)
+                    return
+                }
+                switch result {
+                case .success(let plan):
+                    if let plan { completion(self, plan, operation) } else { discard(.cancelled) }
+                case .failure(let error):
+                    self.show(error)
+                    discard(.failed, errors: [error.localizedDescription])
+                }
+            }
         }
     }
 

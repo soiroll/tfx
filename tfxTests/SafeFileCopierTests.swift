@@ -13,6 +13,28 @@ struct SafeFileCopierTests {
         return root
     }
 
+    @Test func queuedRequestRejectsReplacementSource() throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let destination = root.appendingPathComponent("destination")
+        try Data([1]).write(to: source)
+        let request = FileOperationRequest(sourceURL: source, destinationURL: destination,
+                                           shouldReplaceDestination: false)
+        // Retain the old inode so the replacement cannot reuse it.
+        try FileManager.default.moveItem(at: source, to: root.appendingPathComponent("original"))
+        try Data([2]).write(to: source)
+        #expect(throws: SafeFileCopierError.self) {
+            try SafeFileCopier.validateSource(source, expected: request.expectedSource)
+        }
+        #expect(throws: SafeFileCopierError.self) {
+            try SafeFileCopier.publishCopy(from: source, to: destination, replacing: false,
+                progress: Progress(), requireMoveSafe: true, expectedSource: request.expectedSource)
+        }
+        #expect(try Data(contentsOf: source) == Data([2]))
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
     @Test func boundedSizeEstimateCountsFilesAndHonorsCancellation() throws {
         let root = try makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

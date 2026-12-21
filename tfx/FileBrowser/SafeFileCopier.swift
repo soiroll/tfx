@@ -102,6 +102,12 @@ nonisolated enum SafeFileCopier {
 
     static func currentStamp(_ url: URL) -> FileStamp? { try? stamp(url) }
 
+    static func validateSource(_ source: URL, expected: FileStamp?) throws {
+        guard let expected, try stamp(source) == expected else {
+            throw SafeFileCopierError.sourceChanged(source)
+        }
+    }
+
     static let maxTreeEntries = 250_000
 
     static func validateTransfer(from source: URL, to destination: URL, moving: Bool) throws {
@@ -145,7 +151,8 @@ nonisolated enum SafeFileCopier {
     @discardableResult
     static func publishCopy(from source: URL, to destination: URL, replacing: Bool,
                             progress: Progress, requireMoveSafe: Bool = false,
-                            expectedReplacement: FileStamp? = nil) throws -> CopyReceipt {
+                            expectedReplacement: FileStamp? = nil,
+                            expectedSource: FileStamp? = nil) throws -> CopyReceipt {
         try validateTransfer(from: source, to: destination, moving: requireMoveSafe)
         let replacement = replacing ? (expectedReplacement ?? currentStamp(destination)) : nil
         let staging = try makePrivateDirectory(in: destination.deletingLastPathComponent())
@@ -153,6 +160,9 @@ nonisolated enum SafeFileCopier {
         defer { if !preserveStaging { try? FileManager.default.removeItem(at: staging) } }
         let payload = staging.appendingPathComponent("payload")
         let snapshot = try snapshot(of: source, excluding: staging, progress: progress)
+        if let expectedSource {
+            guard snapshot.entries[""] == expectedSource else { throw SafeFileCopierError.sourceChanged(source) }
+        }
         if requireMoveSafe {
             // Moving a subset of a hard-linked group to another volume would destroy a link relationship.
             let linked = Dictionary(grouping: snapshot.entries.values.filter { $0.type == S_IFREG && $0.links > 1 }, by: FileIdentity.init)

@@ -116,21 +116,20 @@ extension FileBrowserModel {
             return
         }
 
-        do {
-            guard let result = try FileBrowserFileOperations.rename(item, to: trimmed) else {
-                inlineNameEdit = nil
-                return
+        inlineNameEdit = nil
+        performFileMutation {
+            let outcome = Result { try FileBrowserFileOperations.rename(item, to: trimmed) }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .success(let result):
+                    guard let result else { return }
+                    self.refreshFolderChildren(result.affectedDirectory)
+                    self.updateCurrentDirectoryItems(adding: [result.destinationURL], removing: [result.sourceURL], selecting: [result.destinationURL])
+                    self.notifyDirectoriesChanged([result.affectedDirectory], removedURLs: [result.sourceURL])
+                case .failure(let error):
+                    self.show(error)
+                }
             }
-            inlineNameEdit = nil
-            refreshFolderChildren(result.affectedDirectory)
-            updateCurrentDirectoryItems(
-                adding: [result.destinationURL],
-                removing: [result.sourceURL],
-                selecting: [result.destinationURL]
-            )
-            notifyDirectoriesChanged([result.affectedDirectory])
-        } catch {
-            show(error)
         }
     }
 
@@ -153,16 +152,44 @@ extension FileBrowserModel {
             return
         }
 
-        do {
-            guard let result = try FileBrowserFileOperations.moveToTrash(itemsToTrash) else { return }
-            for directory in result.affectedDirectories {
-                refreshFolderChildren(directory)
+        performFileMutation {
+            let outcome = Result { try FileBrowserFileOperations.moveToTrash(itemsToTrash) }
+            DispatchQueue.main.async {
+                let directories = Set(itemsToTrash.map { $0.url.deletingLastPathComponent().standardizedFileURL })
+                switch outcome {
+                case .success(let result):
+                    guard let result else { return }
+                    for directory in result.affectedDirectories { self.refreshFolderChildren(directory) }
+                    self.updateCurrentDirectoryItems(removing: result.removedURLs)
+                    self.notifyDirectoriesChanged(Array(result.affectedDirectories), removedURLs: result.removedURLs)
+                case .failure(let error):
+                    self.show(error)
+                    if directories.contains(self.currentDirectory.standardizedFileURL) { self.reload() }
+                    self.notifyDirectoriesChanged(Array(directories))
+                }
             }
-            clearSelection()
-            updateCurrentDirectoryItems(removing: result.removedURLs)
-            notifyDirectoriesChanged(Array(result.affectedDirectories))
-        } catch {
-            show(error)
+        }
+    }
+
+    private static let mutationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "tfx.file-mutations"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    private func performFileMutation(_ work: @escaping @Sendable () -> Void) {
+        let queue = Self.mutationQueue
+        guard FileOperationRegistry.shared.beginPreparation() else {
+            show(NSError(domain: "tfx.FileTransfer", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: String(localized: "Too many pending file operations. Try again later.")
+            ]))
+            return
+        }
+        queue.addOperation {
+            if !FileOperationRegistry.shared.isTerminating { work() }
+            DispatchQueue.main.async { FileOperationRegistry.shared.endPreparation() }
         }
     }
 

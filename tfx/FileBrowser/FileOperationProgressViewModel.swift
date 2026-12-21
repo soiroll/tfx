@@ -24,6 +24,39 @@ final class FileOperationProgressViewModel: ObservableObject, Identifiable {
         }
     }
 
+    enum State {
+        case queued, running, completed, failed, cancelled, partialSuccess, unknown
+
+        var isFinished: Bool {
+            switch self {
+            case .queued, .running: return false
+            default: return true
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .queued: return String(localized: "Queued")
+            case .running: return String(localized: "Running")
+            case .completed: return String(localized: "Completed")
+            case .failed: return String(localized: "Failed")
+            case .cancelled: return String(localized: "Cancelled")
+            case .partialSuccess: return String(localized: "Partially completed")
+            case .unknown: return String(localized: "Check file locations")
+            }
+        }
+    }
+
+    let id = UUID()
+    let startedAt = Date()
+    var sourceURLs: [URL] = []
+    var destinationURLs: [URL] = []
+    @Published private(set) var state: State = .queued
+    @Published private(set) var errorMessages: [String] = []
+    @Published private(set) var itemResults: [FileOperationItemResult] = []
+    @Published private(set) var cancellationRequested = false
+    @Published private(set) var finishedAt: Date?
+
     let kind: Kind
     let progress: Progress
 
@@ -63,7 +96,23 @@ final class FileOperationProgressViewModel: ObservableObject, Identifiable {
         observers.forEach { $0.invalidate() }
     }
 
+    func setState(_ state: State) {
+        self.state = state
+    }
+
+    func setItemResults(_ results: [FileOperationItemResult]) {
+        itemResults = results
+    }
+
+    func finish(state: State, errors: [String]) {
+        self.state = state
+        errorMessages = errors
+        finishedAt = Date()
+    }
+
     func cancel() {
+        guard !state.isFinished else { return }
+        cancellationRequested = true
         progress.cancel()
     }
 }

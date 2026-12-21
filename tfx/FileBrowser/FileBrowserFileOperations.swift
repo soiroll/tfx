@@ -326,7 +326,9 @@ enum FileBrowserFileOperations {
         )
     }
 
-    static func pasteOperationPlan(_ clipboard: FileClipboard, into targetDirectory: URL) throws -> FilePasteOperationPlan? {
+    static func pasteOperationPlan(_ clipboard: FileClipboard, into targetDirectory: URL, progress: Progress? = nil) throws -> FilePasteOperationPlan? {
+        let targetScoped = targetDirectory.startAccessingSecurityScopedResource()
+        defer { if targetScoped { targetDirectory.stopAccessingSecurityScopedResource() } }
         guard ZipArchiveBrowser.location(for: targetDirectory) == nil else {
             throw ZipArchiveBrowserError.unsupportedWrite
         }
@@ -337,6 +339,9 @@ enum FileBrowserFileOperations {
         var claimedDestinations = Set<String>()
 
         for sourceURL in clipboard.urls {
+            guard progress?.isCancelled != true else { return nil }
+            let sourceScoped = sourceURL.startAccessingSecurityScopedResource()
+            defer { if sourceScoped { sourceURL.stopAccessingSecurityScopedResource() } }
             if ZipArchiveBrowser.canCopyFromArchive(sourceURL) {
                 let destinationURL = FileConflictResolver.uniqueDestination(for: sourceURL.lastPathComponent,
                     in: targetDirectory, excluding: claimedDestinations)
@@ -351,7 +356,7 @@ enum FileBrowserFileOperations {
             // instead of failing the whole paste. `attributesOfItem`
             // is lstat-based, so a symlink whose target is gone
             // still counts as present and stays copyable.
-            guard (try? FileManager.default.attributesOfItem(atPath: sourceURL.path)) != nil else { continue }
+            guard let expectedSource = SafeFileCopier.currentStamp(sourceURL) else { continue }
 
             let decision = FileConflictResolver.destinationDecision(
                 for: sourceURL,
@@ -371,7 +376,8 @@ enum FileBrowserFileOperations {
                     FileOperationRequest(
                         sourceURL: sourceURL,
                         destinationURL: destinationURL,
-                        shouldReplaceDestination: shouldReplace, expectedReplacement: expectedReplacement
+                        shouldReplaceDestination: shouldReplace, expectedReplacement: expectedReplacement,
+                        expectedSource: expectedSource
                     )
                 )
 

@@ -1,12 +1,6 @@
 #if os(macOS)
 import SwiftUI
 
-/// In-pane card surfacing a running file operation. Shows the
-/// operation's OS-localized description, a determinate progress
-/// bar driven by `Progress.fractionCompleted`, the file name
-/// currently being copied, and a Cancel button wired to
-/// `Progress.cancel()` so the underlying chunk-copy loop can
-/// stop between chunks and remove the partial destination file.
 struct FileOperationProgressCard: View {
     @ObservedObject var operation: FileOperationProgressViewModel
     @Environment(\.design) private var design
@@ -16,7 +10,7 @@ struct FileOperationProgressCard: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(operation.kind.title)
+                    Text(operation.state == .running ? operation.kind.title : operation.state.title)
                         .font(design.fonts.swiftUIFont(for: .statusLine, weight: .semibold))
                     if !operation.currentFileName.isEmpty {
                         Text(operation.currentFileName)
@@ -25,8 +19,28 @@ struct FileOperationProgressCard: View {
                             .foregroundStyle(theme.secondaryForeground)
                     }
                 }
-                ProgressView(value: max(0, min(1, operation.fractionCompleted)))
-                    .progressViewStyle(.linear)
+                if !operation.state.isFinished {
+                    ProgressView(value: max(0, min(1, operation.fractionCompleted)))
+                        .progressViewStyle(.linear)
+                }
+                if let source = operation.sourceURLs.first {
+                    Text(source.path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(operation.sourceURLs.map(\.path).joined(separator: "\n"))
+                }
+                if let destination = operation.destinationURLs.first {
+                    Text(destination.path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(operation.destinationURLs.map(\.path).joined(separator: "\n"))
+                }
+                ForEach(Array(operation.errorMessages.enumerated()), id: \.offset) { _, message in
+                    Text(message)
+                        .font(design.fonts.swiftUIFont(for: .caption))
+                        .foregroundStyle(theme.secondaryForeground)
+                        .textSelection(.enabled)
+                }
                 if !operation.localizedDescription.isEmpty {
                     Text(operation.localizedDescription)
                         .font(design.fonts.swiftUIFont(for: .caption))
@@ -37,12 +51,15 @@ struct FileOperationProgressCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                operation.cancel()
-            } label: {
-                Text("Cancel")
+            if !operation.state.isFinished {
+                Button {
+                    operation.cancel()
+                } label: {
+                    Text(operation.cancellationRequested ? "Cancelling…" : "Cancel")
+                }
+                .buttonStyle(.bordered)
+                .disabled(operation.cancellationRequested)
             }
-            .buttonStyle(.bordered)
         }
         .font(design.fonts.swiftUIFont(for: .statusLine))
         .padding(10)
