@@ -270,7 +270,9 @@ The committed archive-directory flag and each file item's archive metadata drive
 
 The committed directory, list, displayed path and history remain usable during validation. A newer request cancels the previous token and releases its completion. The main queue accepts a result only while its generation and token remain current. Validation failure displays an error for the current request and preserves the committed directory and history. Each pane allows two running validations and retains only the latest queued request. A 30-second logical deadline releases an outstanding navigation reservation, including queued requests. A synchronous OS call already blocked in the kernel retains its worker slot until it returns. A second worker allows a later request to proceed while one call is blocked. ZIP parsing checks cancellation cooperatively.
 
-On success, the main queue commits the history, path, and tab state in one turn. The old directory's search, selection, drag/drop and type-ahead state are cleared and its list loading is cancelled. The new list loads incrementally. If enumeration fails after successful validation, the error is displayed while the committed directory and history are retained. Listing results and errors are guarded by their own cancellation token, reload generation and directory.
+Physical directory validation includes bounded enumeration using `FileManager`. Its prepared URL snapshot is passed to the first directory load. An enumeration failure therefore preserves the old path, listing and history. The address bar displays the committed path and separately shows the pending target while validation is running.
+
+On success, the main queue commits the history, path, and tab state in one turn. The old directory's search, selection, drag/drop and type-ahead state are cleared and its list loading is cancelled. The new list is populated incrementally from the prepared snapshot. Subsequent listing results and errors are guarded by their own cancellation token, reload generation and directory.
 
 Pinned-folder navigation uses the same directory navigation path, but keeps the active folder-tree selection on the pinned row. The regular folder tree still expands the matching ancestor path so the physical location is visible.
 
@@ -389,7 +391,29 @@ Same-name conflicts are resolved through a user prompt:
 | Skip | Skip the current item. |
 | Cancel | Stop the remaining operation. |
 
-The app-local clipboard is cleared after a successful move operation.
+If the original cut payload and pasteboard generation still match, completed sources are removed from the clipboard. A partial move retains the remaining sources for manual retry. Missing sources are skipped during subsequent planning and existing destinations are checked again.
+
+### Transfer jobs
+
+Copy and move operations capture source and destination URLs during planning. The process-wide `FileOperationRegistry` owns jobs identified by UUID and keeps their progress and recent results independent of pane and tab navigation. Foundation `OperationQueue` limits concurrent transfers to two and admitted transfers to 34. Background preparation and rename/trash work also have bounded queues and a combined admission limit of 32. AppKit conflict dialogs run on the main thread.
+
+The existing transfer engine uses exclusive filesystem rename for same-volume moves, private staging for copies and verified source removal for cross-volume moves. Explicit replacement approval is checked against the destination's captured identity, and the source stamp captured during planning is checked again at execution. Copy data and metadata are verified before source cleanup. The existing shared mutation lock protects commit steps; a stalled filesystem call inside this lock can delay unrelated mutations. Two blocked transfer workers can also delay subsequent transfers, while navigation and UI remain independently scheduled.
+
+The active file pane shows waiting and running jobs, cancellation, and recent completion history (up to 100 jobs in memory). Each result distinguishes completion, failure, cancellation, partial success and recovery-required state. A directory-change notification is sent even if the initiating model has disappeared. Closing tabs or panes does not cancel accepted transfers. On application quit, the registry asks whether to cancel operations and waits for outstanding preparation and mutation work to reach completion. A blocked system call can delay this safe shutdown.
+
+Transfer acceptance and verification boundaries:
+
+| Requirement | Current behavior and remaining constraints |
+| --- | --- |
+| Request identity and independent lifetime | Process-wide UUID assigned before background planning. The same job and progress reporter cover planning, waiting, and execution. Preparation retains captured URLs and is counted for safe shutdown. |
+| Target and conflict validation | Filesystem stamps, symlink/cycle validation and exclusive rename at execution. Explicit replacement is required. |
+| Data integrity and cancellation | Staged copy, verified publication and verified source cleanup. Cancellation is cooperative between safe steps. |
+| Result and history | Per-item moved, copied, not moved or unknown results with errors, and bounded in-memory job history. |
+| UI updates | Completion notifications refresh affected directories; the initiating model updates its own listing if still available. |
+| Retry | Manual paste plans again using current filesystem state. Completed paths are removed from a matching cut payload. Recovery-required results need inspection before another transfer; there is no automatic retry. |
+| Fault isolation | Bounded worker pools protect navigation and UI responsiveness. The common mutation lock and a fully occupied pool remain limitations for unrelated transfers. |
+
+Acceptance checks include rapidly superseding a directory request, navigating to an unreadable folder, replacing a queued source at the same path, cancelling a cross-volume copy, closing the initiating pane during a transfer, and quitting with an outstanding transfer. External process changes and stalled network shares should also be exercised manually on the affected filesystem.
 
 ### 8.12 Drag and Drop
 

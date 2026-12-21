@@ -15,6 +15,20 @@ Project documentation should be written in English by default. `README.md` is th
 - Use TOML for declarative configuration, Lua for dynamic extension, and a sibling `state.plist` for UI state such as window size and pane widths.
 - Sandbox Lua in the initial implementation. Do not allow file mutation or external command execution.
 
+## File transfer optimization backlog (P2)
+
+| Item | Current implementation / future work |
+| --- | --- |
+| Adaptive concurrency | Fixed limit of two transfer workers. Evaluate storage-aware scheduling. |
+| Bandwidth and priority | No configurable throttling or priority. |
+| Pause and resume | Foundation `Progress` supports cancellation; resumable transfer is future work. |
+| Persistent queue | In-memory active jobs and recent history only. Recovery across launches is future work. |
+| Undo | No reverse-transfer command. Identity and conflict verification would be required. |
+| Advanced verification | Existing tree and metadata verification before source removal; optional content checksums remain future work. |
+| Batch optimization | Existing batch planning, progress and directory-change notifications. Further I/O and refresh coalescing require measurement. |
+
+Network fault isolation is a remaining P1 limitation. A blocked filesystem operation may retain a worker or the shared mutation lock until the operating system returns. Safe cancellation and bounded admission take precedence over increasing concurrency without evidence.
+
 ## 1. Completed Work
 
 ### 1.1 Responsiveness and Interaction
