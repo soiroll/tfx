@@ -549,6 +549,7 @@ struct MainPaneSplitView: NSViewRepresentable {
                 return
             }
             paneLog("  persist preview=\(newPreviewWidth) (was \(parent.previewWidth), previewRoom=\(previewRoom))")
+            displayedPreviewWidth = newPreviewWidth
             parent.previewWidth = newPreviewWidth
             // Stored width changed: refresh contentMinSize so a
             // wider preview raises the window floor.
