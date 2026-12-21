@@ -395,7 +395,7 @@ struct TerminalFileManagerView: View {
                 )
             ),
             fileAreaContent: AnyView(fileArea),
-            previewContent: AnyView(PreviewPane(urls: activeModel.previewURLs)),
+            previewContent: AnyView(previewPane),
             isFolderVisible: isFolderTreeVisible,
             isPreviewVisible: isPreviewVisible,
             folderWidth: Binding(
@@ -479,13 +479,27 @@ struct TerminalFileManagerView: View {
                     previewDragStartWidth = nil
                 }
 
-                PreviewPane(urls: activeModel.previewURLs)
+                previewPane
                     .frame(width: previewPaneWidth, height: mainHeight)
                     .clipped()
             }
         }
         .frame(width: totalWidth, height: mainHeight)
         .clipped()
+    }
+
+    @ViewBuilder
+    private var previewPane: some View {
+        if activeArea == .folderTree, isFolderTreeVisible,
+           !(activeModel.isBrowsingArchive && activeModel.selectedFolderTreeURL == activeModel.currentDirectory) {
+            let folderURL = activeModel.selectedFolderTreeURL
+            PreviewPane(urls: [folderURL], directoryURLs: [folderURL.standardizedFileURL])
+        } else {
+            PreviewPane(
+                urls: activeModel.previewURLs,
+                directoryURLs: activeModel.previewDirectoryURLs
+            )
+        }
     }
 
     private func terminalArea(totalHeight: CGFloat, terminalHeight: CGFloat) -> some View {

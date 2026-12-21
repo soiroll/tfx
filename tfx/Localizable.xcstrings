@@ -2063,6 +2063,23 @@
         }
       }
     },
+    "Path" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パス"
+          }
+        }
+      }
+    },
     "Paths inserted into terminal." : {
       "extractionState" : "manual",
       "localizations" : {

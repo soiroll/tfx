@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MultiPreviewItem<Content: View, Info: View>: View {
     let url: URL
+    let isDirectory: Bool
     let isSelected: Bool
     let isPreviewActive: Bool
     @Binding var selectedURLs: Set<URL>
@@ -29,15 +30,17 @@ struct MultiPreviewItem<Content: View, Info: View>: View {
             .padding(.vertical, 6)
             .background(theme.headerBackground.opacity(design.opacity.background))
 
-            Group {
-                if isPreviewActive {
-                    content()
-                } else {
-                    DeferredPreviewPlaceholder(url: url)
+            if !isDirectory {
+                Group {
+                    if isPreviewActive {
+                        content()
+                    } else {
+                        DeferredPreviewPlaceholder(url: url)
+                    }
                 }
+                .frame(height: 220)
+                .clipped()
             }
-            .frame(height: 220)
-            .clipped()
 
             info()
         }

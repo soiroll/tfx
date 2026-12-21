@@ -106,6 +106,12 @@ final class FileBrowserModel: ObservableObject {
     /// that hovering a folder row already provides.
     @Published private(set) var isPaneDropTarget: Bool = false
     @Published var previewURLs: [URL] = []
+    @Published private(set) var previewDirectoryURLs: Set<URL> = []
+
+    func updatePreviewDirectoryURLs(_ urls: Set<URL>) {
+        guard previewDirectoryURLs != urls else { return }
+        previewDirectoryURLs = urls
+    }
     var zipPreviewProgress: Progress?
     /// Latest Git status snapshot for `currentDirectory`. Nil when the
     /// directory is outside any Git work tree, when `git` is missing,

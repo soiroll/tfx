@@ -9,6 +9,7 @@ struct PreviewPane: View {
     }
 
     let urls: [URL]
+    var directoryURLs: Set<URL> = []
     var showsFileInfo = true
     @State private var selectedPreviewURLs: Set<URL> = []
     @State private var visibleMultiPreviewURLs: Set<URL> = []
@@ -47,10 +48,14 @@ struct PreviewPane: View {
         Group {
             if urls.count == 1, let url = urls.first {
                 VStack(spacing: 0) {
-                    primaryPreview(for: url)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if !isDirectory(url) {
+                        primaryPreview(for: url)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                     if showsFileInfo && !shouldHideFileInfo(for: url) {
-                        PreviewFileInfoView(url: url)
+                        PreviewFileInfoView(url: url, isDirectory: isDirectory(url))
                     }
                 }
             } else if !urls.isEmpty {
@@ -59,6 +64,7 @@ struct PreviewPane: View {
                         ForEach(urls, id: \.self) { url in
                             MultiPreviewItem(
                                 url: url,
+                                isDirectory: isDirectory(url),
                                 isSelected: selectedPreviewURLs.contains(url.standardizedFileURL),
                                 isPreviewActive: activeMultiPreviewURLs.contains(url.standardizedFileURL),
                                 selectedURLs: $selectedPreviewURLs,
@@ -72,7 +78,7 @@ struct PreviewPane: View {
                                 preview(for: url)
                             } info: {
                                 if showsFileInfo && !shouldHideFileInfo(for: url) {
-                                    PreviewFileInfoView(url: url)
+                                    PreviewFileInfoView(url: url, isDirectory: isDirectory(url))
                                 }
                             }
                         }
@@ -93,6 +99,10 @@ struct PreviewPane: View {
         .onChange(of: urls) {
             resetPreviewStateAfterViewUpdate()
         }
+        .onChange(of: directoryURLs) {
+            updateActiveMultiPreviews()
+            resetPrimaryPreviewAfterViewUpdate()
+        }
         .onChange(of: showsRawSource) {
             resetPrimaryPreviewAfterViewUpdate()
         }
@@ -108,6 +118,7 @@ struct PreviewPane: View {
     private var markdownURLs: [URL] {
         guard previewConfigurationStore.configuration.markdownExternalImages != .never else { return [] }
         return urls.filter {
+            !isDirectory($0) &&
             PreviewKindCache.shared.kind(for: $0) == .markdown &&
             !shouldShowRawSource(for: $0) && !isForcedTextOrNoPreview(for: $0)
         }
@@ -173,7 +184,7 @@ struct PreviewPane: View {
         activeMultiPreviewURLs = Set(
             urls.lazy
                 .map(\.standardizedFileURL)
-                .filter { visibleMultiPreviewURLs.contains($0) }
+                .filter { visibleMultiPreviewURLs.contains($0) && !directoryURLs.contains($0) }
                 .prefix(maxActiveMultiPreviews)
         )
     }
@@ -200,20 +211,24 @@ struct PreviewPane: View {
 
     @ViewBuilder
     private func preview(for url: URL) -> some View {
-        let mode = previewMode(for: url)
-        let display = Self.previewDisplay(
-            mode: mode,
-            showsRawSource: showsRawSource,
-            supportsRawSourceToggle: Self.supportsRawSourceToggle(url, mode: mode)
-        )
-
-        switch display {
-        case .noPreview:
+        if isDirectory(url) {
             noPreviewView
-        case .rawSource:
-            RawTextPreview(url: url)
-        case .rendered:
-            renderedPreview(for: url)
+        } else {
+            let mode = previewMode(for: url)
+            let display = Self.previewDisplay(
+                mode: mode,
+                showsRawSource: showsRawSource,
+                supportsRawSourceToggle: Self.supportsRawSourceToggle(url, mode: mode)
+            )
+
+            switch display {
+            case .noPreview:
+                noPreviewView
+            case .rawSource:
+                RawTextPreview(url: url)
+            case .rendered:
+                renderedPreview(for: url)
+            }
         }
     }
 
@@ -320,7 +335,8 @@ struct PreviewPane: View {
         guard previewConfigurationStore.configuration.markdownExternalImages != .never else { return false }
         guard !allowsExternalImages else { return false }
         return urls.contains { url in
-            !shouldShowRawSource(for: url) &&
+            !isDirectory(url) &&
+                !shouldShowRawSource(for: url) &&
                 !isForcedTextOrNoPreview(for: url) &&
                 PreviewKindCache.shared.kind(for: url) == .markdown &&
                 markdownURLsWithExternalImages.contains(url.standardizedFileURL)
@@ -343,7 +359,7 @@ struct PreviewPane: View {
 
     private var anyURLSupportsRawSourceToggle: Bool {
         urls.contains { url in
-            Self.supportsRawSourceToggle(url, mode: previewMode(for: url))
+            !isDirectory(url) && Self.supportsRawSourceToggle(url, mode: previewMode(for: url))
         }
     }
 
@@ -365,12 +381,17 @@ struct PreviewPane: View {
     /// taking over the pane. The strip reappears in source mode so the user
     /// keeps file metadata visible while reading raw text.
     private func shouldHideFileInfo(for url: URL) -> Bool {
+        guard !isDirectory(url) else { return false }
         guard !isForcedTextOrNoPreview(for: url) else { return false }
         return !shouldShowRawSource(for: url) && Self.supportsRawSourceToggle(url)
     }
 
     private func previewMode(for url: URL) -> PreviewConfiguration.Mode {
         previewConfigurationStore.configuration.mode(for: url)
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        directoryURLs.contains(url.standardizedFileURL)
     }
 
     private func isForcedTextOrNoPreview(for url: URL) -> Bool {

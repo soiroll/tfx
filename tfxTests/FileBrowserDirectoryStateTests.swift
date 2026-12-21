@@ -117,5 +117,62 @@ struct FileBrowserDirectoryStateTests {
         )
         #expect(result.map(\.path) == [a.url.path, b.url.path])
     }
+
+    @Test
+    func previewURLsIncludeRealDirectoriesAlongsideFiles() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tfx-preview-folders-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folderURL = root.appendingPathComponent("docs.md", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
+        let fileURL = root.appendingPathComponent("notes.txt")
+        try Data().write(to: fileURL)
+        let folder = FileItem(url: folderURL)
+        let file = FileItem(url: fileURL)
+
+        let result = FileBrowserDirectoryState.previewURLs(
+            isParentDirectorySelected: false,
+            selectedItemIDs: [folder.id, file.id],
+            allItemLookup: FileBrowserDirectoryState.itemLookup(for: [folder, file])
+        )
+
+        #expect(result == [folder.url, file.url])
+    }
+
+    @Test
+    func previewURLsExcludeArchiveDirectories() {
+        let archiveURL = directory.appendingPathComponent("sample.zip")
+        let folder = FileItem(
+            zipEntry: ZipArchiveEntry(path: "docs/", isDirectory: true, size: 0, modified: nil),
+            archiveURL: archiveURL
+        )
+
+        let result = FileBrowserDirectoryState.previewURLs(
+            isParentDirectorySelected: false,
+            selectedItemIDs: [folder.id],
+            allItemLookup: FileBrowserDirectoryState.itemLookup(for: [folder])
+        )
+
+        #expect(result.isEmpty)
+    }
+
+    @Test
+    func directoryInfoUsesItsAbsolutePath() async throws {
+        let folderURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tfx-preview-info-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folderURL) }
+
+        let info = await PreviewFileInfoLoader.load(for: folderURL, isDirectory: true)
+
+        #expect(!info.kind.isEmpty)
+        #expect(info.size == String(localized: "Folder"))
+        #expect(info.location == folderURL.standardizedFileURL.path(percentEncoded: false))
+        #expect(info.created != "-")
+        #expect(info.modified != "-")
+        #expect(info.permissions != "-")
+    }
 }
 #endif

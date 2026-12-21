@@ -93,7 +93,15 @@ extension FileBrowserModel {
             selectedItemIDs: selectedItemIDs,
             allItemLookup: allItemLookup
         )
+        let nextDirectoryURLs = Set(nextPreviewURLs.compactMap { url -> URL? in
+            guard let item = allItemLookup[url.standardizedFileURL],
+                  item.isDirectory,
+                  !item.isArchiveEntry else { return nil }
+            return url.standardizedFileURL
+        })
         guard !nextPreviewURLs.isEmpty, isBrowsingArchive else {
+            let directoryURLs = isBrowsingArchive ? Set<URL>() : nextDirectoryURLs
+            updatePreviewDirectoryURLs(directoryURLs)
             if previewURLs != nextPreviewURLs {
                 previewURLs = nextPreviewURLs
             }
@@ -104,6 +112,7 @@ extension FileBrowserModel {
         let progress = Progress()
         zipPreviewProgress = progress
         previewURLs = []
+        updatePreviewDirectoryURLs([])
         let candidates = Array(nextPreviewURLs.prefix(8))
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var materialized: [URL] = []

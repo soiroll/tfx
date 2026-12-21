@@ -128,6 +128,26 @@ struct FileBrowserModelTests {
     }
 
     @Test
+    func directoryPreviewTypeFollowsSelection() throws {
+        let root = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folderURL = root.appendingPathComponent("docs.md", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
+        let folder = FileItem(url: folderURL)
+        let file = FileItem(url: root.appendingPathComponent("notes.md"))
+        let model = FileBrowserModel(initialDirectory: root)
+        model.indexLoadedItems([folder, file])
+
+        model.select(folder)
+        #expect(model.previewURLs == [folder.url])
+        #expect(model.previewDirectoryURLs == [folder.id])
+
+        model.select(file)
+        #expect(model.previewURLs == [file.url])
+        #expect(model.previewDirectoryURLs.isEmpty)
+    }
+
+    @Test
     func navigateRecordsHistory() async throws {
         let dirA = try Self.makeTempDir()
         let dirB = try Self.makeTempDir()

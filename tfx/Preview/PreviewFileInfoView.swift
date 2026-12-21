@@ -29,6 +29,7 @@ struct PreviewFileInfo: Equatable, Sendable {
 
 struct PreviewFileInfoView: View {
     let url: URL
+    var isDirectory = false
     @State private var info = PreviewFileInfo.loading
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
@@ -53,7 +54,7 @@ struct PreviewFileInfoView: View {
             ) {
                 infoRow("Kind", info.kind)
                 infoRow("Size", info.size)
-                infoRow("Where", info.location)
+                infoRow(isDirectory ? "Path" : "Where", info.location)
                 infoRow("Created", info.created)
                 infoRow("Modified", info.modified)
                 infoRow("Accessed", info.accessed)
@@ -66,8 +67,11 @@ struct PreviewFileInfoView: View {
         .padding(.vertical, 8)
         .foregroundStyle(theme.fileForeground)
         .background(theme.statusLineBackground.opacity(design.opacity.background))
-        .task(id: url.standardizedFileURL) {
-            info = await PreviewFileInfoLoader.load(for: url)
+        .task(id: "\(url.standardizedFileURL.path)|\(isDirectory)") {
+            info = .loading
+            let nextInfo = await PreviewFileInfoLoader.load(for: url, isDirectory: isDirectory)
+            guard !Task.isCancelled else { return }
+            info = nextInfo
         }
     }
 
@@ -80,25 +84,26 @@ struct PreviewFileInfoView: View {
                 .foregroundStyle(theme.fileForeground)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(value)
         }
     }
 }
 
 enum PreviewFileInfoLoader {
-    nonisolated static func load(for url: URL) async -> PreviewFileInfo {
+    nonisolated static func load(for url: URL, isDirectory: Bool = false) async -> PreviewFileInfo {
         await Task.detached(priority: .utility) {
-            loadSynchronously(for: url)
+            loadSynchronously(for: url, isDirectory: isDirectory)
         }.value
     }
 
-    nonisolated private static func loadSynchronously(for inputURL: URL) -> PreviewFileInfo {
+    nonisolated private static func loadSynchronously(for inputURL: URL, isDirectory directoryHint: Bool) -> PreviewFileInfo {
         let url = inputURL.standardizedFileURL
         if PrivacyProtectedDirectories.isProtectedDirectory(url) {
             return PreviewFileInfo(
                 name: FolderDisplayNameCache.shared.displayName(for: url),
                 kind: String(localized: "Folder"),
-                size: "-",
-                location: url.deletingLastPathComponent().path(percentEncoded: false),
+                size: String(localized: "Folder"),
+                location: url.path(percentEncoded: false),
                 created: "-",
                 modified: "-",
                 accessed: "-",
@@ -118,14 +123,15 @@ enum PreviewFileInfoLoader {
         ]
         let values = try? url.resourceValues(forKeys: keys)
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let isDirectory = values?.isDirectory == true
+        let isDirectory = directoryHint || values?.isDirectory == true
         let displayName = FolderDisplayNameCache.shared.displayName(for: url)
         let kind = values?.localizedTypeDescription ?? (isDirectory ? String(localized: "Folder") : String(localized: "File"))
         let byteCount = (values?.totalFileSize ?? values?.fileSize).map(Int64.init)
         let size = sizeText(byteCount: byteCount, isDirectory: isDirectory)
-        let location = url.deletingLastPathComponent().path(percentEncoded: false)
+        let location = isDirectory ? url.path(percentEncoded: false) : url.deletingLastPathComponent().path(percentEncoded: false)
         let permissions = permissionsText(from: attributes)
-        let signature = signatureText(for: url)
+        let isApplicationBundle = url.pathExtension.caseInsensitiveCompare("app") == .orderedSame
+        let signature = isDirectory && !isApplicationBundle ? "-" : signatureText(for: url)
 
         return PreviewFileInfo(
             name: displayName,

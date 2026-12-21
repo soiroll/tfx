@@ -93,7 +93,10 @@ enum FileBrowserDirectoryState {
         }
 
         func previewURL(for id: URL) -> URL? {
-            guard let item = allItemLookup[id], !item.isDirectory else { return nil }
+            guard let item = allItemLookup[id] else { return nil }
+            // Archive directories are virtual entries and cannot be loaded by
+            // PreviewFileInfoLoader. Keep them out of the ordinary preview path.
+            if item.isDirectory && item.isArchiveEntry { return nil }
             return item.url
         }
         if selectedItemIDs.count == 1 {
