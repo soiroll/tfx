@@ -384,10 +384,7 @@ struct TerminalFileManagerView: View {
         }
     }
 
-    /// Folder | file area | preview, backed by an `NSSplitView` so
-    /// each side pane's width is fully decoupled from window-size
-    /// changes and from the other pane's toggle state. See
-    /// `MainPaneSplitView` for the architectural reasoning.
+    /// The AppKit container positions all three panes and both dividers together.
     private var mainPaneSplit: some View {
         MainPaneSplitView(
             folderContent: AnyView(

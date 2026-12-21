@@ -25,33 +25,7 @@ let isPaneLogEnabled: Bool = {
         || PortablePreferences.shared.bool(forKey: "Developer.showsPaneLayoutLogs")
 }()
 
-/// Three-pane horizontal layout (folder tree | file area | preview)
-/// backed by `NSSplitView`.
-///
-/// Why AppKit and not a SwiftUI `HStack`?  SwiftUI `.frame(width:)`
-/// is a *proposal* — when the HStack is constrained narrower than
-/// the sum of its children, SwiftUI silently shrinks the
-/// children. Combined with SwiftUI's automatic propagation of view-
-/// tree intrinsic minimums into `NSWindow.contentMinSize`, the
-/// resulting layout could not reliably keep a side pane at its
-/// stored width across window resizes and toggles of unrelated
-/// panes. `NSSplitView` is the native macOS construct designed for
-/// this exact problem: each pane has its own minimum thickness, its
-/// own holding priority (which decides who absorbs window-resize
-/// slack), and an independent collapsed state. The view widths are
-/// fully decoupled from each other and from the window — the goal
-/// of this whole layout refactor.
-///
-/// The split view contains exactly three subviews in this
-/// order: `LayoutPane.folderTree`, the file area, `LayoutPane.preview`.
-/// Each side pane's `LayoutPane` metadata drives its minimum
-/// thickness; the file area has no per-pane minimum but contributes
-/// `TerminalFileManagerLayout.minimumFilePaneWidth` via the
-/// delegate's coordinate constraints. The file area's own internal
-/// left/right split stays in SwiftUI inside the file-area subview.
-///
-/// State plumbing happens in Phase G-3; this file is the structural
-/// shell so Phase G-2 can wire content into it.
+/// Resolver-owned three-pane layout with explicit draggable separators.
 struct MainPaneSplitView: NSViewRepresentable {
     /// SwiftUI content for the folder tree pane.
     let folderContent: AnyView
@@ -61,8 +35,7 @@ struct MainPaneSplitView: NSViewRepresentable {
     let previewContent: AnyView
 
     /// Which side panes should currently be shown. Hidden panes are
-    /// assigned zero width by the resolver; the split view delegate
-    /// suppresses the corresponding divider.
+    /// assigned zero width by the resolver, which also hides their divider.
     let isFolderVisible: Bool
     let isPreviewVisible: Bool
 
@@ -77,7 +50,7 @@ struct MainPaneSplitView: NSViewRepresentable {
     let isSplitViewVisible: Bool
 
     /// Minimum width the file area must keep, used by the split
-    /// view's coordinate-constraint delegate methods. Depends on
+    /// container's layout. Depends on
     /// whether the file area's own internal split is active.
     let fileAreaMinimumWidth: CGFloat
 
@@ -91,56 +64,17 @@ struct MainPaneSplitView: NSViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeNSView(context: Context) -> NSSplitView {
-        let split = PaneTrackingSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.translatesAutoresizingMaskIntoConstraints = false
-        split.delegate = context.coordinator
-
-        let folderHost = context.coordinator.makeHost(for: folderContent)
-        let fileAreaHost = context.coordinator.makeHost(for: fileAreaContent)
-        let previewHost = context.coordinator.makeHost(for: previewContent)
-
-        // Use plain subviews, not arranged subviews. NSSplitView's
-        // arranged-subview/collapse machinery can retain automatic
-        // sizing decisions that fight our resolver-driven frames
-        // (most visibly: the file area can keep pushing the preview
-        // down to zero width after restart). We still use NSSplitView
-        // for native divider tracking and delegate hooks, but every
-        // pane frame is assigned by `resizeSubviewsWithOldSize`.
-        split.addSubview(folderHost)
-        split.addSubview(fileAreaHost)
-        split.addSubview(previewHost)
-
-        context.coordinator.folderHost = folderHost
-        context.coordinator.fileAreaHost = fileAreaHost
-        context.coordinator.previewHost = previewHost
-        context.coordinator.splitView = split
-
-        // Holding priorities matter only when NSSplitView's own
-        // layout algorithm runs — we override the whole layout
-        // pass in `splitView(_:resizeSubviewsWithOldSize:)`, so
-        // these are advisory at best. Set them for completeness
-        // and so any layout path we didn't anticipate behaves
-        // sensibly: folder and preview resist resizing, file area
-        // absorbs the slack.
-        split.setHoldingPriority(.required, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 1)
-        split.setHoldingPriority(.defaultHigh, forSubviewAt: 2)
-
+    func makeNSView(context: Context) -> MainPaneContainer {
+        let container = MainPaneContainer()
+        context.coordinator.install(in: container)
         DispatchQueue.main.async {
-            context.coordinator.applyVisibility(animated: false)
-            context.coordinator.applyResolvedFrames(in: split)
-            DispatchQueue.main.async {
-                context.coordinator.applyResolvedFrames(in: split)
-            }
+            context.coordinator.applyContentMinSize()
+            context.coordinator.applyResolvedFrames(in: container)
         }
-
-        return split
+        return container
     }
 
-    func updateNSView(_ nsView: NSSplitView, context: Context) {
+    func updateNSView(_ nsView: MainPaneContainer, context: Context) {
         paneLog("updateNSView: folder=\(isFolderVisible) preview=\(isPreviewVisible)/\(previewWidth) split=\(isSplitViewVisible) fileAreaMin=\(fileAreaMinimumWidth)")
         context.coordinator.parent = self
         // Refresh SwiftUI content inside each hosted subview so
@@ -152,7 +86,6 @@ struct MainPaneSplitView: NSViewRepresentable {
 
         // Root replacement can trigger AppKit layout immediately. Restore
         // resolver-owned frames in this update, before they can be displayed.
-        context.coordinator.applyVisibility(animated: false)
         context.coordinator.applyResolvedFrames(in: nsView)
 
         DispatchQueue.main.async {
@@ -161,11 +94,11 @@ struct MainPaneSplitView: NSViewRepresentable {
         }
     }
 
-    // MARK: - Coordinator (NSSplitViewDelegate)
+    // MARK: - Coordinator
 
-    final class Coordinator: NSObject, NSSplitViewDelegate {
+    final class Coordinator: NSObject {
         var parent: MainPaneSplitView
-        weak var splitView: NSSplitView?
+        weak var splitView: MainPaneContainer?
         var folderHost: NSHostingView<AnyView>!
         var fileAreaHost: NSHostingView<AnyView>!
         var previewHost: NSHostingView<AnyView>!
@@ -180,7 +113,7 @@ struct MainPaneSplitView: NSViewRepresentable {
         /// certain width). `applyContentMinSize` must never push the
         /// window floor below this — doing so lets the user drag the
         /// window narrower than the header needs, at which point the
-        /// header (and the `NSSplitView` it shares the column with)
+        /// header (and the pane container it shares the column with)
         /// overflows the window and gets centered + clipped, pushing
         /// the width-stable folder pane off the left edge. Captured
         /// from SwiftUI's own writes (see `applyContentMinSize`),
@@ -208,6 +141,23 @@ struct MainPaneSplitView: NSViewRepresentable {
             self.parent = parent
         }
 
+        private var draggedFolderWidth: Double?
+        private var draggedPreviewWidth: Double?
+
+        func install(in container: MainPaneContainer) {
+            splitView = container
+            container.coordinator = self
+            folderHost = makeHost(for: parent.folderContent)
+            fileAreaHost = makeHost(for: parent.fileAreaContent)
+            previewHost = makeHost(for: parent.previewContent)
+            container.addSubview(folderHost)
+            container.addSubview(fileAreaHost)
+            container.addSubview(previewHost)
+            container.addSubview(container.folderDivider)
+            container.addSubview(container.previewDivider)
+            applyResolvedFrames(in: container)
+        }
+
         // MARK: View hosting
 
         func makeHost(for content: AnyView) -> NSHostingView<AnyView> {
@@ -219,7 +169,7 @@ struct MainPaneSplitView: NSViewRepresentable {
             // CRUCIAL: NSHostingView does NOT clip its content to the
             // host's frame by default. When SwiftUI lays out content
             // with an intrinsic width wider than the frame
-            // NSSplitView gave us (e.g. folder tree natural width
+            // the resolver gave us (e.g. folder tree natural width
             // > stored 250pt forced into a 181pt frame during a
             // narrow-window live resize), the SwiftUI content
             // overflows and visually draws on top of the neighbor
@@ -232,25 +182,6 @@ struct MainPaneSplitView: NSViewRepresentable {
 
         func updateHost(_ host: NSHostingView<AnyView>?, with content: AnyView) {
             host?.rootView = content
-        }
-
-        // MARK: Visibility / widths
-
-        /// Keep hosted subviews alive and let the manual layout
-        /// pass assign zero width for logically hidden panes.
-        ///
-        /// `NSSplitView` has its own collapsed-subview behavior when
-        /// arranged subviews are hidden. That behavior fights the
-        /// resolver-driven frame assignment and can leave a pane
-        /// collapsed after its visibility flag flips back on. Keeping
-        /// the hosts unhidden makes `parent.isFolderVisible` /
-        /// `parent.isPreviewVisible` the only visibility source of
-        /// truth.
-        func applyVisibility(animated: Bool) {
-            guard let folder = folderHost,
-                  let preview = previewHost else { return }
-            folder.isHidden = false
-            preview.isHidden = false
         }
 
         // MARK: Window-level state (single owner of contentMinSize)
@@ -304,19 +235,7 @@ struct MainPaneSplitView: NSViewRepresentable {
             lastWrittenMinWidth = finalWidth
         }
 
-        // MARK: NSSplitViewDelegate — constraints & persistence
-
-        /// Take over NSSplitView's layout pass entirely so pane
-        /// visibility changes reallocate the current window width
-        /// instead of resizing the window. Folder tree and preview
-        /// use stored widths as preferences, but can temporarily
-        /// shrink to their hard minimums. Folder tree never grows
-        /// beyond its stored width and is the last shrink fallback.
-        func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-            applyResolvedFrames(in: splitView)
-        }
-
-        func applyResolvedFrames(in splitView: NSSplitView) {
+        func applyResolvedFrames(in splitView: MainPaneContainer) {
             guard !isApplyingResolvedFrames else { return }
             isApplyingResolvedFrames = true
             defer { isApplyingResolvedFrames = false }
@@ -336,16 +255,13 @@ struct MainPaneSplitView: NSViewRepresentable {
             let previewVisible = parent.isPreviewVisible
 
             let windowLive = splitView.window?.inLiveResize ?? false
-            let isDividerDrag = (splitView as? PaneTrackingSplitView)?.isTrackingPaneDivider == true
             if !previewVisible {
                 displayedPreviewWidth = nil
             }
-            let preferredFolderWidth = isDividerDrag && folder.frame.width >= LayoutPane.folderTree.minimumWidth
-                ? Double(folder.frame.width)
-                : parent.folderWidth
+            let preferredFolderWidth = draggedFolderWidth ?? parent.folderWidth
             let preferredPreviewWidth: Double?
-            if isDividerDrag && preview.frame.width >= LayoutPane.preview.minimumWidth {
-                preferredPreviewWidth = Double(preview.frame.width)
+            if let draggedPreviewWidth {
+                preferredPreviewWidth = draggedPreviewWidth
             } else if previewVisible,
                       windowLive,
                       let lastAppliedTotalWidth {
@@ -375,7 +291,7 @@ struct MainPaneSplitView: NSViewRepresentable {
 
             let folderWidth = layout.folderWidth
             let previewWidth = layout.previewWidth
-            let fileAreaWidth = max(0, totalWidth - folderWidth - previewWidth - dividersShown)
+            let fileAreaWidth = layout.fileAreaWidth
 
             var x: CGFloat = 0
             let folderFrame = NSRect(x: x, y: 0, width: folderWidth, height: totalHeight)
@@ -390,87 +306,37 @@ struct MainPaneSplitView: NSViewRepresentable {
             if previewVisible, windowLive {
                 displayedPreviewWidth = Double(previewWidth)
             }
+            splitView.placeDividers(
+                folderX: folderFrame.maxX,
+                previewX: previewFrame.minX - divider,
+                folderVisible: folderVisible,
+                previewVisible: previewVisible
+            )
             lastAppliedTotalWidth = totalWidth
             paneLog("  frames folder=\(folderWidth) file=\(fileAreaWidth) preview=\(previewWidth) dividers=\(dividersShown)")
         }
 
-        /// Lower bound for each divider's position. NSSplitView calls
-        /// this during user drag to enforce per-pane minimums.
-        func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-            switch dividerIndex {
-            case 0:
-                // Folder may temporarily shrink below its stored
-                // width when the window is narrow, but never below
-                // its hard minimum.
-                return parent.isFolderVisible
-                    ? LayoutPane.folderTree.minimumWidth
-                    : 0
-            case 1:
-                // File area can't be narrower than its own minimum,
-                // measured from the leading edge of the file area.
-                let folderWidth = parent.isFolderVisible ? (folderHost?.frame.width ?? 0) : 0
-                return folderWidth + parent.fileAreaMinimumWidth
+        /// Drag input is a preference; the resolver remains the only frame writer.
+        func dragDivider(at index: Int, initialWidth: CGFloat, translation: CGFloat) {
+            guard let splitView, translation.isFinite else { return }
+            switch index {
+            case 0 where parent.isFolderVisible:
+                draggedFolderWidth = Double(initialWidth + translation)
+            case 1 where parent.isPreviewVisible:
+                draggedPreviewWidth = Double(initialWidth - translation)
             default:
-                return proposedMinimumPosition
+                return
             }
-        }
-
-        /// Upper bound for each divider's position.
-        func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-            let totalWidth = splitView.bounds.width
-            switch dividerIndex {
-            case 0:
-                // Folder can be user-resized, but only within the
-                // space that still leaves the file area and preview
-                // at their hard minimums.
-                guard parent.isFolderVisible else { return 0 }
-                let reservedRight = TerminalFileManagerLayout.widthReservedRightOfFolderTree(
-                    isSplitViewVisible: parent.isSplitViewVisible,
-                    isPreviewVisible: parent.isPreviewVisible
-                )
-                return max(
-                    LayoutPane.folderTree.minimumWidth,
-                    totalWidth - reservedRight
-                )
-            case 1:
-                // Preview can't be narrower than its own minimum.
-                return parent.isPreviewVisible
-                    ? totalWidth - LayoutPane.preview.minimumWidth
-                    : totalWidth
-            default:
-                return proposedMaximumPosition
-            }
-        }
-
-        /// Hide the divider next to a collapsed pane. Without this,
-        /// the would-be divider remains hit-testable and the user
-        /// can drag it to re-expand a pane they explicitly hid —
-        /// e.g. drag the file area's right edge to make the
-        /// hidden preview reappear.
-        func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
-            switch dividerIndex {
-            case 0: return !parent.isFolderVisible
-            case 1: return !parent.isPreviewVisible
-            default: return false
-            }
-        }
-
-        /// Keep both visible dividers draggable. Per-pane minimums are
-        /// enforced by the coordinate-constraint delegate methods.
-        func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
-            proposedEffectiveRect
-        }
-
-        func splitViewDidResizeSubviews(_ notification: Notification) {
-            guard !isApplyingResolvedFrames, let split = splitView,
-                  split.window?.inLiveResize != true,
-                  (split as? PaneTrackingSplitView)?.isTrackingPaneDivider != true else { return }
-            applyResolvedFrames(in: split)
+            applyResolvedFrames(in: splitView)
         }
 
         // A stored preference may already exceed the available space when
         // tracking begins. Compare with the visible width at mouse-down.
         func finishDividerDrag(at index: Int, initialWidth: CGFloat) {
+            defer {
+                draggedFolderWidth = nil
+                draggedPreviewWidth = nil
+            }
             switch index {
             case 0 where parent.isFolderVisible:
                 guard let width = folderHost?.frame.width,
@@ -490,34 +356,109 @@ struct MainPaneSplitView: NSViewRepresentable {
     }
 }
 
-/// Marks only actual mouse drags that begin on a visible split divider.
-/// `NSSplitView.inLiveResize` can also be true during layout changes
-/// caused by hosted SwiftUI content updates, so it is not a reliable
-/// signal that a user changed a pane width.
-private final class PaneTrackingSplitView: NSSplitView {
-    private(set) var isTrackingPaneDivider = false
+/// Plain AppKit container: resizing never invokes native split-view allocation.
+final class MainPaneContainer: NSView {
+    weak var coordinator: MainPaneSplitView.Coordinator?
+    let dividerThickness: CGFloat = 1
+    let folderDivider = MainPaneDivider(index: 0)
+    let previewDivider = MainPaneDivider(index: 1)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        coordinator?.applyResolvedFrames(in: self)
+    }
+
+    override func layout() {
+        super.layout()
+        coordinator?.applyResolvedFrames(in: self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        coordinator?.applyContentMinSize()
+        coordinator?.applyResolvedFrames(in: self)
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        coordinator?.applyResolvedFrames(in: self)
+    }
+
+    func placeDividers(folderX: CGFloat, previewX: CGFloat, folderVisible: Bool, previewVisible: Bool) {
+        for (handle, x, visible) in [
+            (folderDivider, folderX, folderVisible),
+            (previewDivider, previewX, previewVisible)
+        ] {
+            if handle.isHidden == visible { handle.isHidden = !visible }
+            // Keep the painted point aligned to the pane edge at 1x and 2x.
+            let frame = NSRect(x: x - 4, y: 0, width: 9, height: bounds.height)
+            if handle.frame != frame { handle.frame = frame }
+        }
+    }
+}
+
+final class MainPaneDivider: NSView {
+    let index: Int
+    private var initialWindowX: CGFloat?
+    private var initialWidth: CGFloat = 0
+    private var didDrag = false
+
+    init(index: Int) {
+        self.index = index
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+    }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        let divider = subviews.indices.first { index in
-            let pane = subviews[index]
-            guard index < subviews.count - 1, pane.frame.width > 0 else { return false }
-            let nextPane = subviews[index + 1]
-            guard nextPane.frame.width > 0 else { return false }
-            return abs(point.x - pane.frame.maxX) <= max(8, dividerThickness)
-        }
-        guard let divider else {
-            super.mouseDown(with: event)
-            return
-        }
+        guard let container = superview as? MainPaneContainer,
+              let coordinator = container.coordinator else { return }
+        initialWindowX = event.locationInWindow.x
+        initialWidth = index == 0
+            ? coordinator.folderHost.frame.width
+            : coordinator.previewHost.frame.width
+        didDrag = false
+    }
 
-        let initialWidth = subviews[divider == 0 ? 0 : 2].frame.width
-        isTrackingPaneDivider = true
-        super.mouseDown(with: event)
-        isTrackingPaneDivider = false
-        (delegate as? MainPaneSplitView.Coordinator)?.finishDividerDrag(
-            at: divider, initialWidth: initialWidth
-        )
+    override func mouseDragged(with event: NSEvent) {
+        guard let initialWindowX,
+              let container = superview as? MainPaneContainer else { return }
+        let translation = event.locationInWindow.x - initialWindowX
+        guard abs(translation) > 0.5 || didDrag else { return }
+        didDrag = true
+        container.coordinator?.dragDivider(at: index, initialWidth: initialWidth, translation: translation)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { initialWindowX = nil; didDrag = false }
+        guard didDrag, let container = superview as? MainPaneContainer else { return }
+        if let initialWindowX {
+            container.coordinator?.dragDivider(
+                at: index, initialWidth: initialWidth,
+                translation: event.locationInWindow.x - initialWindowX
+            )
+        }
+        container.coordinator?.finishDividerDrag(at: index, initialWidth: initialWidth)
     }
 }
 #endif

@@ -140,20 +140,11 @@ struct TerminalFileManagerLayoutTests {
                 minimumWindowHeight: TerminalFileManagerLayout.minimumWindowHeight(isTerminalPaneVisible: false)
             )
             let coordinator = pane.makeCoordinator()
-            let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1_400, height: 600))
-            split.isVertical = true
-            split.delegate = coordinator
-            coordinator.splitView = split
-
-            let folderHost = coordinator.makeHost(for: pane.folderContent)
-            let fileAreaHost = coordinator.makeHost(for: pane.fileAreaContent)
-            let previewHost = coordinator.makeHost(for: pane.previewContent)
-            split.addSubview(folderHost)
-            split.addSubview(fileAreaHost)
-            split.addSubview(previewHost)
-            coordinator.folderHost = folderHost
-            coordinator.fileAreaHost = fileAreaHost
-            coordinator.previewHost = previewHost
+            let split = MainPaneContainer(frame: NSRect(x: 0, y: 0, width: 1_400, height: 600))
+            coordinator.install(in: split)
+            let folderHost = coordinator.folderHost!
+            let fileAreaHost = coordinator.fileAreaHost!
+            let previewHost = coordinator.previewHost!
 
             let window = NSWindow(
                 contentRect: split.frame, styleMask: .borderless, backing: .buffered, defer: false
@@ -197,10 +188,8 @@ struct TerminalFileManagerLayoutTests {
                 #expect(previewHost.frame == initialPreviewFrame)
             }
 
-            // Simulate an AppKit divider adjustment outside mouse tracking.
-            // Check immediately, before any queued SwiftUI update can repair it.
-            split.setPosition(initialPreviewFrame.minX - 120, ofDividerAt: 1)
-            #expect(previewHost.frame == initialPreviewFrame)
+            #expect(split.previewDivider.frame.midX == initialPreviewFrame.minX - 0.5)
+            #expect(split.folderDivider.frame.midX == folderHost.frame.maxX + 0.5)
 
             split.setFrameSize(NSSize(width: 800, height: 600))
             #expect(previewHost.frame.maxX == split.bounds.width)
@@ -211,7 +200,7 @@ struct TerminalFileManagerLayoutTests {
 
     @Test
     @MainActor
-    func previewDividerDragPersistsIntentionalShrinkAfterInitialClamp() {
+    func previewDividerDragPersistsIntentionalShrinkAfterInitialClamp() throws {
         for isSplitViewVisible in [false, true] {
             var storedPreviewWidth = 813.0
             let pane = MainPaneSplitView(
@@ -232,27 +221,43 @@ struct TerminalFileManagerLayoutTests {
                 minimumWindowHeight: TerminalFileManagerLayout.minimumWindowHeight(isTerminalPaneVisible: false)
             )
             let coordinator = pane.makeCoordinator()
-            let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1_080, height: 600))
-            split.isVertical = true
-            coordinator.splitView = split
-
-            let folderHost = coordinator.makeHost(for: pane.folderContent)
-            let fileAreaHost = coordinator.makeHost(for: pane.fileAreaContent)
-            let previewHost = coordinator.makeHost(for: pane.previewContent)
-            split.addSubview(folderHost)
-            split.addSubview(fileAreaHost)
-            split.addSubview(previewHost)
-            coordinator.folderHost = folderHost
-            coordinator.fileAreaHost = fileAreaHost
-            coordinator.previewHost = previewHost
+            let split = MainPaneContainer(frame: NSRect(x: 0, y: 0, width: 1_080, height: 600))
+            coordinator.install(in: split)
+            let previewHost = coordinator.previewHost!
 
             coordinator.applyResolvedFrames(in: split)
             let clampedPreviewWidth = previewHost.frame.width
             #expect(clampedPreviewWidth < CGFloat(storedPreviewWidth))
             #expect(storedPreviewWidth == 813)
 
-            previewHost.setFrameSize(NSSize(width: 320, height: previewHost.frame.height))
-            coordinator.finishDividerDrag(at: 1, initialWidth: clampedPreviewWidth)
+            let window = NSWindow(
+                contentRect: split.frame, styleMask: .borderless, backing: .buffered, defer: false
+            )
+            window.contentView = split
+            defer { window.contentView = nil }
+            let divider = split.previewDivider
+            let start = split.convert(NSPoint(x: divider.frame.midX, y: 100), to: nil)
+            func send(_ type: NSEvent.EventType, dx: CGFloat) throws {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: start.x + dx, y: start.y),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                ))
+                switch type {
+                case .leftMouseDown: divider.mouseDown(with: event)
+                case .leftMouseDragged: divider.mouseDragged(with: event)
+                case .leftMouseUp: divider.mouseUp(with: event)
+                default: break
+                }
+            }
+
+            try send(.leftMouseDown, dx: 0)
+            try send(.leftMouseUp, dx: 0)
+            #expect(storedPreviewWidth == 813)
+            try send(.leftMouseDown, dx: 0)
+            try send(.leftMouseDragged, dx: clampedPreviewWidth - 320)
+            #expect(previewHost.frame.width == 320)
+            try send(.leftMouseUp, dx: clampedPreviewWidth - 320)
 
             #expect(storedPreviewWidth == 320)
             coordinator.applyResolvedFrames(in: split)
