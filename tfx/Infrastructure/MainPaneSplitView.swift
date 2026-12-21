@@ -146,8 +146,6 @@ struct MainPaneSplitView: NSViewRepresentable {
         // Refresh SwiftUI content inside each hosted subview so
         // upstream state changes (active pane highlight, file
         // list updates, etc.) propagate through.
-        context.coordinator.isUpdatingHostedContent = true
-        defer { context.coordinator.isUpdatingHostedContent = false }
         context.coordinator.updateHost(context.coordinator.folderHost, with: folderContent)
         context.coordinator.updateHost(context.coordinator.fileAreaHost, with: fileAreaContent)
         context.coordinator.updateHost(context.coordinator.previewHost, with: previewContent)
@@ -174,7 +172,6 @@ struct MainPaneSplitView: NSViewRepresentable {
 
         /// Content refreshes and resolver writes can also emit resize
         /// notifications. Those frames are layout output, not divider input.
-        var isUpdatingHostedContent = false
         private var isApplyingResolvedFrames = false
 
         /// The header-driven minimum content width that SwiftUI
@@ -349,7 +346,6 @@ struct MainPaneSplitView: NSViewRepresentable {
             let preferredPreviewWidth: Double?
             if isDividerDrag && preview.frame.width >= LayoutPane.preview.minimumWidth {
                 preferredPreviewWidth = Double(preview.frame.width)
-                displayedPreviewWidth = nil
             } else if previewVisible,
                       windowLive,
                       let lastAppliedTotalWidth {
@@ -465,98 +461,31 @@ struct MainPaneSplitView: NSViewRepresentable {
             proposedEffectiveRect
         }
 
-        /// Persist native divider-drag results back to PortableStorage.
-        /// Content refreshes, resolver writes, and window resizing do not
-        /// represent changes to the user's stored width preferences.
         func splitViewDidResizeSubviews(_ notification: Notification) {
-            guard !isApplyingResolvedFrames else { return }
-            guard let split = splitView,
-                  let folder = folderHost,
-                  let preview = previewHost else { return }
-            // Window live-resize delegate firings reflect
-            // NSSplitView's clamping decisions, not user intent.
-            // `split.inLiveResize` is too broad: it is ALSO true
-            // during a divider drag (NSSplitView puts itself into
-            // live-resize mode while tracking the mouse), and
-            // skipping those firings means the user's divider drag
-            // never persists. Filter on the window instead.
-            let windowLive = split.window?.inLiveResize ?? false
-            guard !windowLive else {
-                paneLog("splitViewDidResizeSubviews: skip (window live resize) | folder=\(folder.frame.width) preview=\(preview.frame.width)")
+            guard !isApplyingResolvedFrames, let split = splitView,
+                  split.window?.inLiveResize != true,
+                  (split as? PaneTrackingSplitView)?.isTrackingPaneDivider != true else { return }
+            applyResolvedFrames(in: split)
+        }
+
+        // A stored preference may already exceed the available space when
+        // tracking begins. Compare with the visible width at mouse-down.
+        func finishDividerDrag(at index: Int, initialWidth: CGFloat) {
+            switch index {
+            case 0 where parent.isFolderVisible:
+                guard let width = folderHost?.frame.width,
+                      width >= LayoutPane.folderTree.minimumWidth,
+                      abs(width - initialWidth) > 0.5 else { return }
+                parent.folderWidth = Double(width)
+            case 1 where parent.isPreviewVisible:
+                guard let width = previewHost?.frame.width,
+                      width >= LayoutPane.preview.minimumWidth,
+                      abs(width - initialWidth) > 0.5 else { return }
+                displayedPreviewWidth = Double(width)
+                parent.previewWidth = Double(width)
+            default:
                 return
             }
-
-            // Only native divider tracking represents a width preference.
-            // Replacing hosted content when navigating folders also resizes
-            // subviews; persisting those transient frames resets the preview.
-            guard (split as? PaneTrackingSplitView)?.isTrackingPaneDivider == true else {
-                // Hosted root updates can transiently resize panes too.
-                // Correct them synchronously, including during replacement.
-                applyResolvedFrames(in: split)
-                return
-            }
-            guard !isUpdatingHostedContent else { return }
-
-            // Read post-drag side-pane frames and persist the values
-            // if they differ from the stored preference. Forced
-            // clamps from window size are skipped below.
-            let contentWidth = split.bounds.width
-            paneLog("splitViewDidResizeSubviews: evaluating | content=\(contentWidth) folder=\(folder.frame.width) stored folder=\(parent.folderWidth) preview=\(preview.frame.width) stored preview=\(parent.previewWidth)")
-
-            if parent.isFolderVisible {
-                let newFolderWidth = Double(folder.frame.width)
-                let isPreLayout = newFolderWidth < Double(LayoutPane.folderTree.minimumWidth)
-                let divider = split.dividerThickness
-                var folderRoom = contentWidth - parent.fileAreaMinimumWidth - divider
-                if parent.isPreviewVisible {
-                    folderRoom -= LayoutPane.preview.minimumWidth + divider
-                }
-                let windowAllowsStored = folderRoom >= CGFloat(parent.folderWidth)
-                let isForcedShrink = !windowAllowsStored && newFolderWidth < parent.folderWidth
-                let diff = abs(newFolderWidth - parent.folderWidth)
-                if diff > 0.5, !isPreLayout, !isForcedShrink {
-                    paneLog("  persist folder=\(newFolderWidth) (was \(parent.folderWidth), folderRoom=\(folderRoom))")
-                    parent.folderWidth = newFolderWidth
-                } else if isPreLayout {
-                    paneLog("  skip folder (pre-layout: width=\(newFolderWidth) < min=\(LayoutPane.folderTree.minimumWidth))")
-                } else if isForcedShrink {
-                    paneLog("  skip folder (forced clamp; folderRoom=\(folderRoom) < stored=\(parent.folderWidth))")
-                }
-            }
-
-            guard parent.isPreviewVisible else {
-                applyContentMinSize()
-                return
-            }
-
-            let newPreviewWidth = Double(preview.frame.width)
-            // Pre-layout transient: the frame can momentarily be 0
-            // (subview not yet sized) — never a user choice.
-            let isPreLayout = newPreviewWidth < Double(LayoutPane.preview.minimumWidth)
-            // The window may force preview narrower than stored if
-            // there isn't room. Don't persist those forced clamps.
-            let divider = split.dividerThickness
-            var previewRoom = contentWidth - parent.fileAreaMinimumWidth - divider
-            if parent.isFolderVisible {
-                previewRoom -= folder.frame.width + divider
-            }
-            let windowAllowsStored = previewRoom >= CGFloat(parent.previewWidth)
-            let isForcedShrink = !windowAllowsStored && newPreviewWidth < parent.previewWidth
-            let diff = abs(newPreviewWidth - parent.previewWidth)
-            guard diff > 0.5, !isPreLayout, !isForcedShrink else {
-                if isPreLayout {
-                    paneLog("  skip preview (pre-layout: width=\(newPreviewWidth) < min=\(LayoutPane.preview.minimumWidth))")
-                } else if isForcedShrink {
-                    paneLog("  skip preview (forced clamp; previewRoom=\(previewRoom) < stored=\(parent.previewWidth))")
-                }
-                return
-            }
-            paneLog("  persist preview=\(newPreviewWidth) (was \(parent.previewWidth), previewRoom=\(previewRoom))")
-            displayedPreviewWidth = newPreviewWidth
-            parent.previewWidth = newPreviewWidth
-            // Stored width changed: refresh contentMinSize so a
-            // wider preview raises the window floor.
-            applyContentMinSize()
         }
     }
 }
@@ -570,16 +499,25 @@ private final class PaneTrackingSplitView: NSSplitView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        isTrackingPaneDivider = subviews.enumerated().contains { entry in
-            let index = entry.offset
-            let pane = entry.element
+        let divider = subviews.indices.first { index in
+            let pane = subviews[index]
             guard index < subviews.count - 1, pane.frame.width > 0 else { return false }
             let nextPane = subviews[index + 1]
             guard nextPane.frame.width > 0 else { return false }
             return abs(point.x - pane.frame.maxX) <= max(8, dividerThickness)
         }
-        defer { isTrackingPaneDivider = false }
+        guard let divider else {
+            super.mouseDown(with: event)
+            return
+        }
+
+        let initialWidth = subviews[divider == 0 ? 0 : 2].frame.width
+        isTrackingPaneDivider = true
         super.mouseDown(with: event)
+        isTrackingPaneDivider = false
+        (delegate as? MainPaneSplitView.Coordinator)?.finishDividerDrag(
+            at: divider, initialWidth: initialWidth
+        )
     }
 }
 #endif

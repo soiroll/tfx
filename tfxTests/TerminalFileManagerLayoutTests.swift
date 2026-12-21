@@ -210,6 +210,57 @@ struct TerminalFileManagerLayoutTests {
     }
 
     @Test
+    @MainActor
+    func previewDividerDragPersistsIntentionalShrinkAfterInitialClamp() {
+        for isSplitViewVisible in [false, true] {
+            var storedPreviewWidth = 813.0
+            let pane = MainPaneSplitView(
+                folderContent: AnyView(Color.clear),
+                fileAreaContent: AnyView(Color.clear),
+                previewContent: AnyView(Color.clear),
+                isFolderVisible: true,
+                isPreviewVisible: true,
+                folderWidth: .constant(180),
+                previewWidth: Binding(
+                    get: { storedPreviewWidth },
+                    set: { storedPreviewWidth = $0 }
+                ),
+                isSplitViewVisible: isSplitViewVisible,
+                fileAreaMinimumWidth: TerminalFileManagerLayout.minimumFileAreaWidth(
+                    isSplitViewVisible: isSplitViewVisible
+                ),
+                minimumWindowHeight: TerminalFileManagerLayout.minimumWindowHeight(isTerminalPaneVisible: false)
+            )
+            let coordinator = pane.makeCoordinator()
+            let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1_080, height: 600))
+            split.isVertical = true
+            coordinator.splitView = split
+
+            let folderHost = coordinator.makeHost(for: pane.folderContent)
+            let fileAreaHost = coordinator.makeHost(for: pane.fileAreaContent)
+            let previewHost = coordinator.makeHost(for: pane.previewContent)
+            split.addSubview(folderHost)
+            split.addSubview(fileAreaHost)
+            split.addSubview(previewHost)
+            coordinator.folderHost = folderHost
+            coordinator.fileAreaHost = fileAreaHost
+            coordinator.previewHost = previewHost
+
+            coordinator.applyResolvedFrames(in: split)
+            let clampedPreviewWidth = previewHost.frame.width
+            #expect(clampedPreviewWidth < CGFloat(storedPreviewWidth))
+            #expect(storedPreviewWidth == 813)
+
+            previewHost.setFrameSize(NSSize(width: 320, height: previewHost.frame.height))
+            coordinator.finishDividerDrag(at: 1, initialWidth: clampedPreviewWidth)
+
+            #expect(storedPreviewWidth == 320)
+            coordinator.applyResolvedFrames(in: split)
+            #expect(previewHost.frame.width == 320)
+        }
+    }
+
+    @Test
     func fileSplitStartsAtEqualWidths() {
         let split = PaneLayoutResolver.fileSplit(
             totalWidth: 801,
