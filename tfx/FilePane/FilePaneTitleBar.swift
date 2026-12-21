@@ -64,6 +64,17 @@ struct FilePaneTitleBar: View {
                     .onTapGesture {
                         beginEditing()
                     }
+                if let pendingDirectory = model.pendingNavigationDirectory {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(Text("Checking destination"))
+                    Text(pendingDirectory.path(percentEncoded: false))
+                        .font(design.fonts.swiftUIFont(for: .paneTitle))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .foregroundStyle(theme.secondaryForeground)
+                        .accessibilityLabel(Text("Checking destination path"))
+                }
             }
         }
         .padding(.horizontal, 10)

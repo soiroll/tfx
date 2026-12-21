@@ -166,6 +166,7 @@ final class FileBrowserModel: ObservableObject {
     var navigationCompletion: ((Result<FileBrowserNavigationDestination, Error>) -> Void)?
     var navigationValidator: (@Sendable (URL, DirectoryLoadCancellation) throws -> FileBrowserNavigationDestination)?
     var pendingNavigationTabID: UUID?
+    @Published var pendingNavigationDirectory: URL?
     var navigationCancellationHandler: (() -> Void)?
     var navigationTimeout: TimeInterval = 30
     var navigationTimeoutTask: Task<Void, Never>?

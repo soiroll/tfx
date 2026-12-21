@@ -31,6 +31,7 @@ extension FileBrowserModel {
         let cancellation = DirectoryLoadCancellation()
         navigationCancellation = cancellation
         pendingNavigationTabID = pendingTabID
+        pendingNavigationDirectory = directory.standardizedFileURL
         let validate = navigationValidator
         navigationCompletion = { [weak self] result in
             guard let self else { return }
@@ -98,6 +99,7 @@ extension FileBrowserModel {
             navigationCompletion = nil
             navigationCancellation = nil
             pendingNavigationTabID = nil
+            pendingNavigationDirectory = nil
         }
         completion?(result)
     }
@@ -110,6 +112,7 @@ extension FileBrowserModel {
         navigationCancellation = nil
         navigationCompletion = nil
         pendingNavigationTabID = nil
+        pendingNavigationDirectory = nil
         navigationExecutor.discardPending()
         let handler = navigationCancellationHandler
         navigationCancellationHandler = nil
@@ -190,7 +193,8 @@ extension FileBrowserModel {
                 markFolderExpanded(target)
             }
         }
-        reload(preparedZipListing: destination.preparedZipListing)
+        reload(preparedZipListing: destination.preparedZipListing,
+               preparedDirectoryURLs: destination.preparedDirectoryURLs)
     }
 
     func goBack() {
@@ -229,13 +233,19 @@ nonisolated struct FileBrowserNavigationDestination: Sendable {
     let url: URL
     let isArchive: Bool
     var preparedZipListing: ZipDirectoryListing? = nil
+    var preparedDirectoryURLs: [URL]? = nil
 
     static func validate(_ directory: URL, cancellation: DirectoryLoadCancellation = DirectoryLoadCancellation(),
                          opensParentForFiles: Bool = false) throws -> Self {
         guard !cancellation.isCancelled else { throw CancellationError() }
         if let target = FileBrowserExternalActions.directoryURLForNavigation(directory) {
             guard !cancellation.isCancelled else { throw CancellationError() }
-            return Self(url: target, isArchive: false)
+            let result = FileBrowserDirectoryReader.loadHeader(for: target, cancellation: cancellation)
+            guard case let .success(header) = result else {
+                if case let .failure(error) = result { throw error }
+                throw CocoaError(.fileReadUnknown)
+            }
+            return Self(url: target, isArchive: false, preparedDirectoryURLs: header.urls)
         }
         guard !cancellation.isCancelled else { throw CancellationError() }
         if opensParentForFiles {
@@ -313,6 +323,7 @@ private final class DirectorySwap {
         for index in models.indices {
             let model = models[index]
             model.navigationCancellation = tokens[index]
+            model.pendingNavigationDirectory = targets[index].standardizedFileURL
             model.navigationCompletion = { [self, weak model] result in
                 switch result {
                 case let .failure(error):
@@ -352,6 +363,7 @@ private final class DirectorySwap {
             model.navigationCancellation = nil
             model.navigationCompletion = nil
             model.pendingNavigationTabID = nil
+            model.pendingNavigationDirectory = nil
             model.navigationTimeoutTask?.cancel()
             model.navigationTimeoutTask = nil
         }

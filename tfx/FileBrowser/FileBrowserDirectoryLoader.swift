@@ -12,6 +12,7 @@ enum FileBrowserDirectoryLoader {
         chunkSize: Int,
         cancellation: DirectoryLoadCancellation,
         preparedZipListing: ZipDirectoryListing? = nil,
+        preparedDirectoryURLs: [URL]? = nil,
         watcherReadiness: DirectoryWatchReadiness? = nil,
         publishHeader: @escaping (Result<DirectoryLoadHeader, Error>) -> Void,
         publishBatch: @escaping ([FileItem], Bool) -> Void
@@ -59,7 +60,12 @@ enum FileBrowserDirectoryLoader {
             }
 
             watcherReadiness?.markListingStarted()
-            let result = FileBrowserDirectoryReader.loadHeader(for: directory, cancellation: cancellation)
+            let result: Result<DirectoryHeader, Error>
+            if let preparedDirectoryURLs {
+                result = .success(DirectoryHeader(urls: preparedDirectoryURLs, availableCapacityText: "-"))
+            } else {
+                result = FileBrowserDirectoryReader.loadHeader(for: directory, cancellation: cancellation)
+            }
             PerformanceTrace.log("directory-header", startedAt: headerStart, detail: directory.path)
             guard !cancellation.isCancelled else { return }
             publishHeader(result.map { DirectoryLoadHeader(availableCapacityText: $0.availableCapacityText, isArchive: false) })

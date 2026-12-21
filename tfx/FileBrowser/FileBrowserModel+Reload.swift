@@ -2,7 +2,7 @@
 import Foundation
 
 extension FileBrowserModel {
-    func reload(preparedZipListing: ZipDirectoryListing? = nil) {
+    func reload(preparedZipListing: ZipDirectoryListing? = nil, preparedDirectoryURLs: [URL]? = nil) {
         reloadGeneration += 1
         let generation = reloadGeneration
         let directory = currentDirectory
@@ -31,6 +31,7 @@ extension FileBrowserModel {
             chunkSize: chunkSize,
             cancellation: cancellation,
             preparedZipListing: preparedZipListing,
+            preparedDirectoryURLs: preparedDirectoryURLs,
             watcherReadiness: watcherReadiness,
             publishHeader: { [weak self] result in
                 self?.publishDirectoryHeader(result, generation: generation, directory: directory, cancellation: cancellation)
