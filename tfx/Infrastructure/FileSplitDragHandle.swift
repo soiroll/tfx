@@ -17,7 +17,7 @@ struct FileSplitDragHandle: View {
             .contentShape(Rectangle().inset(by: -4))
             .cursor(.resizeLeftRight)
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged { value in
                         guard canResize else { return }
                         if !isDragging {
