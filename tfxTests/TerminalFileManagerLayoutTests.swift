@@ -10,23 +10,20 @@ struct TerminalFileManagerLayoutTests {
     @Test
     func previewWidthUsesCurrentWindowConstraints() {
         let totalWidth: CGFloat = 980.0
-        let folderWidth = TerminalFileManagerView.clampedFolderWidth(
+        let layout = PaneLayoutResolver.mainPanes(
             totalWidth: totalWidth,
-            storedFolderWidth: 486,
+            dividerWidth: TerminalFileManagerLayout.dividerWidth,
+            isFolderVisible: true,
+            isPreviewVisible: true,
             isSplitViewVisible: true,
-            isPreviewVisible: true
+            storedFolderWidth: 486,
+            storedPreviewWidth: 320
         )
 
-        let previewWidth = TerminalFileManagerView.clampedPreviewWidth(
-            totalWidth: totalWidth,
-            folderWidth: folderWidth,
-            storedPreviewWidth: 320,
-            isFolderTreeVisible: true,
-            isSplitViewVisible: true
-        )
-
-        #expect(previewWidth >= TerminalFileManagerLayout.minimumPreviewPaneWidth)
-        #expect(folderWidth + previewWidth <= totalWidth)
+        #expect(layout.previewWidth >= TerminalFileManagerLayout.minimumPreviewPaneWidth)
+        #expect(layout.folderWidth >= TerminalFileManagerLayout.minimumFolderTreeWidth)
+        #expect(layout.fileAreaWidth >= TerminalFileManagerLayout.minimumFileAreaWidth(isSplitViewVisible: true))
+        #expect(layout.folderWidth + layout.fileAreaWidth + layout.previewWidth + 2 == totalWidth)
     }
 
     @Test
@@ -178,9 +175,10 @@ struct TerminalFileManagerLayoutTests {
             let configuration = PreviewConfigurationStore()
             let shortcuts = ShortcutStore()
             let file = URL(fileURLWithPath: #filePath)
-            for urls in [[file], [file.deletingLastPathComponent()], []] {
+            let folder = file.deletingLastPathComponent()
+            for urls in [[file], [folder], [file, folder], []] {
                 coordinator.updateHost(previewHost, with: AnyView(
-                    PreviewPane(urls: urls)
+                    PreviewPane(urls: urls, directoryURLs: Set(urls.filter { $0 == folder }.map(\.standardizedFileURL)))
                         .environmentObject(configuration)
                         .environmentObject(shortcuts)
                 ))
@@ -298,7 +296,7 @@ struct TerminalFileManagerLayoutTests {
 
     @Test
     func columnWidthsClampAndSerializeAllColumns() {
-        var widths = FileListColumnWidths(rawValue: "name:40,size:999", fallbackNameWidth: 320)
+        var widths = FileListColumnWidths(rawValue: "name:1,size:999", fallbackNameWidth: 320)
 
         #expect(widths.width(for: .name) == Double(FileListColumn.name.minimumWidth))
         #expect(widths.width(for: .size) == Double(FileListColumn.size.maximumWidth))
@@ -309,6 +307,9 @@ struct TerminalFileManagerLayoutTests {
         #expect(restored.width(for: .kind) == 72)
         #expect(restored.width(for: .name) == Double(FileListColumn.name.minimumWidth))
         #expect(restored.width(for: .size) == Double(FileListColumn.size.maximumWidth))
+
+        let narrowName = FileListColumnWidths(rawValue: "name:40")
+        #expect(narrowName.width(for: .name) == 40)
     }
 
     @Test

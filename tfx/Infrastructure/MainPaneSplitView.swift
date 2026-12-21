@@ -317,12 +317,12 @@ struct MainPaneSplitView: NSViewRepresentable {
         }
 
         /// Drag input is a preference; the resolver remains the only frame writer.
-        func dragDivider(at index: Int, initialWidth: CGFloat, translation: CGFloat) {
+        func dragDivider(for pane: LayoutPane, initialWidth: CGFloat, translation: CGFloat) {
             guard let splitView, translation.isFinite else { return }
-            switch index {
-            case 0 where parent.isFolderVisible:
+            switch pane {
+            case .folderTree where parent.isFolderVisible:
                 draggedFolderWidth = Double(initialWidth + translation)
-            case 1 where parent.isPreviewVisible:
+            case .preview where parent.isPreviewVisible:
                 draggedPreviewWidth = Double(initialWidth - translation)
             default:
                 return
@@ -332,18 +332,18 @@ struct MainPaneSplitView: NSViewRepresentable {
 
         // A stored preference may already exceed the available space when
         // tracking begins. Compare with the visible width at mouse-down.
-        func finishDividerDrag(at index: Int, initialWidth: CGFloat) {
+        func finishDividerDrag(for pane: LayoutPane, initialWidth: CGFloat) {
             defer {
                 draggedFolderWidth = nil
                 draggedPreviewWidth = nil
             }
-            switch index {
-            case 0 where parent.isFolderVisible:
+            switch pane {
+            case .folderTree where parent.isFolderVisible:
                 guard let width = folderHost?.frame.width,
                       width >= LayoutPane.folderTree.minimumWidth,
                       abs(width - initialWidth) > 0.5 else { return }
                 parent.folderWidth = Double(width)
-            case 1 where parent.isPreviewVisible:
+            case .preview where parent.isPreviewVisible:
                 guard let width = previewHost?.frame.width,
                       width >= LayoutPane.preview.minimumWidth,
                       abs(width - initialWidth) > 0.5 else { return }
@@ -360,8 +360,8 @@ struct MainPaneSplitView: NSViewRepresentable {
 final class MainPaneContainer: NSView {
     weak var coordinator: MainPaneSplitView.Coordinator?
     let dividerThickness: CGFloat = 1
-    let folderDivider = MainPaneDivider(index: 0)
-    let previewDivider = MainPaneDivider(index: 1)
+    let folderDivider = MainPaneDivider(pane: .folderTree)
+    let previewDivider = MainPaneDivider(pane: .preview)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -407,13 +407,13 @@ final class MainPaneContainer: NSView {
 }
 
 final class MainPaneDivider: NSView {
-    let index: Int
+    let pane: LayoutPane
     private var initialWindowX: CGFloat?
     private var initialWidth: CGFloat = 0
     private var didDrag = false
 
-    init(index: Int) {
-        self.index = index
+    init(pane: LayoutPane) {
+        self.pane = pane
         super.init(frame: .zero)
     }
 
@@ -434,9 +434,10 @@ final class MainPaneDivider: NSView {
         guard let container = superview as? MainPaneContainer,
               let coordinator = container.coordinator else { return }
         initialWindowX = event.locationInWindow.x
-        initialWidth = index == 0
-            ? coordinator.folderHost.frame.width
-            : coordinator.previewHost.frame.width
+        switch pane {
+        case .folderTree: initialWidth = coordinator.folderHost.frame.width
+        case .preview: initialWidth = coordinator.previewHost.frame.width
+        }
         didDrag = false
     }
 
@@ -446,7 +447,7 @@ final class MainPaneDivider: NSView {
         let translation = event.locationInWindow.x - initialWindowX
         guard abs(translation) > 0.5 || didDrag else { return }
         didDrag = true
-        container.coordinator?.dragDivider(at: index, initialWidth: initialWidth, translation: translation)
+        container.coordinator?.dragDivider(for: pane, initialWidth: initialWidth, translation: translation)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -454,11 +455,11 @@ final class MainPaneDivider: NSView {
         guard didDrag, let container = superview as? MainPaneContainer else { return }
         if let initialWindowX {
             container.coordinator?.dragDivider(
-                at: index, initialWidth: initialWidth,
+                for: pane, initialWidth: initialWidth,
                 translation: event.locationInWindow.x - initialWindowX
             )
         }
-        container.coordinator?.finishDividerDrag(at: index, initialWidth: initialWidth)
+        container.coordinator?.finishDividerDrag(for: pane, initialWidth: initialWidth)
     }
 }
 #endif

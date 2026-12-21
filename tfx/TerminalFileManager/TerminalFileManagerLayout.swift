@@ -86,43 +86,6 @@ enum TerminalFileManagerLayout {
         return minimumFilePaneWidth
     }
 
-    /// Width consumed by everything to the right of the folder pane
-    /// itself — i.e. the folder/file divider, the file area at its
-    /// minimum, and (when shown) the file/preview divider plus the
-    /// preview pane at its minimum. Subtract this from the total
-    /// content width to get the folder pane's maximum allowed width.
-    /// IMPORTANT: counts the folder/file divider too — leaving it
-    /// out leaks 1pt of slack into the folder pane and squeezes the
-    /// file area below its declared minimum at the window-min
-    /// configuration.
-    static func widthReservedRightOfFolderTree(
-        isSplitViewVisible: Bool,
-        isPreviewVisible: Bool
-    ) -> CGFloat {
-        var reserved = dividerWidth + minimumFileAreaWidth(isSplitViewVisible: isSplitViewVisible)
-        if isPreviewVisible {
-            reserved += dividerWidth + minimumPreviewPaneWidth
-        }
-        return reserved
-    }
-
-    /// Width consumed by everything to the left of the preview pane
-    /// itself, given the *current* folder width. Includes the
-    /// file/preview divider (always present when this is called —
-    /// preview is visible) and, when the folder tree is shown, the
-    /// folder pane and its trailing divider.
-    static func widthReservedLeftOfPreview(
-        currentFolderWidth: CGFloat,
-        isFolderTreeVisible: Bool,
-        isSplitViewVisible: Bool
-    ) -> CGFloat {
-        var reserved = minimumFileAreaWidth(isSplitViewVisible: isSplitViewVisible) + dividerWidth
-        if isFolderTreeVisible {
-            reserved += currentFolderWidth + dividerWidth
-        }
-        return reserved
-    }
-
     /// Total window content width required for the given pane
     /// configuration. The window may not shrink below this value.
     ///

@@ -54,14 +54,6 @@ extension TerminalFileManagerView {
         return protectedDirectory.deletingLastPathComponent().standardizedFileURL
     }
 
-    func clamp(_ value: Double, min minValue: Double, max maxValue: Double) -> Double {
-        Self.clampedDouble(value, min: minValue, max: maxValue)
-    }
-
-    static func clampedDouble(_ value: Double, min minValue: Double, max maxValue: Double) -> Double {
-        Swift.min(Swift.max(value, minValue), maxValue)
-    }
-
     func reloadAllPanes() {
         leftModel.reload()
         rightModel.reload()

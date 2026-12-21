@@ -28,8 +28,6 @@ struct TerminalFileManagerView: View {
     @State var rightTabs: [FilePaneTab]
     @State var leftActiveTabID: FilePaneTab.ID
     @State var rightActiveTabID: FilePaneTab.ID
-    @State private var folderDragStartWidth: Double?
-    @State private var previewDragStartWidth: Double?
     @State private var terminalDragStartHeight: Double?
     @State private var terminalDisplayHeight: Double?
     @State var rightFileColumnWidths = FileListColumnWidths()
@@ -332,29 +330,7 @@ struct TerminalFileManagerView: View {
     }
 
     private func mainLayout(in geometry: GeometryProxy) -> some View {
-        // CRITICAL invariant: `folderWidth + dividers + mainWidth +
-        // previewPaneWidth` MUST equal `totalWidth`, which itself MUST
-        // equal `geometry.size.width`. If the sum exceeds geometry,
-        // the HStack overflows on both sides (center-aligned within
-        // its parent) and adjacent panes draw on top of the file
-        // pane's outer edges — visually erasing the active pane's
-        // left and right borders. So:
-        //   * `totalWidth` is taken straight from geometry. The
-        //     per-configuration minimum is enforced upstream via
-        //     `NSWindow.contentMinSize` (`applyWindowContentMinSize`),
-        //     never by inflating the layout width here.
-        //   * `mainWidth` has NO floor — the file area is the
-        //     designated squeeze target if the window is briefly
-        //     narrower than its content-min during a resize. Folder
-        //     and preview keep their per-pane minimums (via their
-        //     clamp helpers), the file area absorbs whatever is left
-        //     (down to zero, clamped non-negative).
-        // Snap pane widths to integer points so every pane boundary
-        // lands on a whole pixel (sub-pixel divider positions blur
-        // their 1pt strokes and accumulate visible rounding errors
-        // across the layout). The file area absorbs whatever residue
-        // remains so the `Σ = geometry.size.width` invariant still
-        // holds exactly.
+        // The AppKit container owns horizontal allocation. Resolve the vertical split here.
         let totalWidth = geometry.size.width
         let dividerHeight = isTerminalPaneVisible ? TerminalFileManagerLayout.dividerWidth : 0
         let verticalLayout = PaneLayoutResolver.verticalPanes(
@@ -414,78 +390,6 @@ struct TerminalFileManagerView: View {
                 isTerminalPaneVisible: isTerminalPaneVisible
             )
         )
-    }
-
-    private func mainHorizontalLayout(
-        totalWidth: CGFloat,
-        folderWidth: CGFloat,
-        mainWidth: CGFloat,
-        mainHeight: CGFloat,
-        previewPaneWidth: CGFloat
-    ) -> some View {
-        HStack(spacing: 0) {
-            if isFolderTreeVisible {
-                FolderTreePane(
-                    model: activeModel,
-                    isActive: activeArea == .folderTree,
-                    activate: { activeArea = .folderTree }
-                )
-                .frame(width: folderWidth, height: mainHeight)
-
-                SplitDragHandle {
-                    folderDragStartWidth = folderTreeWidth
-                } onChanged: { translation in
-                    let baseWidth = folderDragStartWidth ?? folderTreeWidth
-                    let reserved = TerminalFileManagerLayout.widthReservedRightOfFolderTree(
-                        isSplitViewVisible: isSplitViewVisible,
-                        isPreviewVisible: isPreviewVisible
-                    )
-                    setStoredWidth(.folderTree, clamp(
-                        baseWidth + translation,
-                        min: Double(TerminalFileManagerLayout.minimumFolderTreeWidth),
-                        max: max(
-                            Double(TerminalFileManagerLayout.minimumFolderTreeWidth),
-                            Double(totalWidth - reserved)
-                        )
-                    ))
-                } onEnded: {
-                    folderDragStartWidth = nil
-                }
-            }
-
-            fileArea
-                .frame(width: mainWidth, height: mainHeight)
-                .clipped()
-
-            if isPreviewVisible {
-                SplitDragHandle {
-                    previewDragStartWidth = previewWidth
-                } onChanged: { translation in
-                    let baseWidth = previewDragStartWidth ?? previewWidth
-                    let reserved = TerminalFileManagerLayout.widthReservedLeftOfPreview(
-                        currentFolderWidth: folderWidth,
-                        isFolderTreeVisible: isFolderTreeVisible,
-                        isSplitViewVisible: isSplitViewVisible
-                    )
-                    setStoredWidth(.preview, clamp(
-                        baseWidth - translation,
-                        min: Double(TerminalFileManagerLayout.minimumPreviewPaneWidth),
-                        max: max(
-                            Double(TerminalFileManagerLayout.minimumPreviewPaneWidth),
-                            Double(totalWidth - reserved)
-                        )
-                    ))
-                } onEnded: {
-                    previewDragStartWidth = nil
-                }
-
-                previewPane
-                    .frame(width: previewPaneWidth, height: mainHeight)
-                    .clipped()
-            }
-        }
-        .frame(width: totalWidth, height: mainHeight)
-        .clipped()
     }
 
     @ViewBuilder
@@ -675,79 +579,6 @@ struct TerminalFileManagerView: View {
         leftModel.navigate(to: directory, opensParentForFiles: true)
         NSApp.activate()
     }
-
-    func clampedFolderWidth(totalWidth: CGFloat) -> CGFloat {
-        Self.clampedFolderWidth(
-            totalWidth: totalWidth,
-            storedFolderWidth: folderTreeWidth,
-            isSplitViewVisible: isSplitViewVisible,
-            isPreviewVisible: isPreviewVisible
-        )
-    }
-
-    func clampedPreviewWidth(totalWidth: CGFloat, folderWidth: CGFloat) -> CGFloat {
-        Self.clampedPreviewWidth(
-            totalWidth: totalWidth,
-            folderWidth: folderWidth,
-            storedPreviewWidth: previewWidth,
-            isFolderTreeVisible: isFolderTreeVisible,
-            isSplitViewVisible: isSplitViewVisible
-        )
-    }
-
-    private func clampedTerminalHeight(totalHeight: CGFloat) -> CGFloat {
-        CGFloat(clamp(
-            terminalPaneHeight,
-            min: Double(TerminalFileManagerLayout.minimumTerminalPaneHeight),
-            max: max(
-                Double(TerminalFileManagerLayout.minimumTerminalPaneHeight),
-                Double(totalHeight - TerminalFileManagerLayout.minimumMainAreaHeight)
-            )
-        ))
-    }
-
-    static func clampedFolderWidth(
-        totalWidth: CGFloat,
-        storedFolderWidth: Double,
-        isSplitViewVisible: Bool,
-        isPreviewVisible: Bool
-    ) -> CGFloat {
-        let reserved = TerminalFileManagerLayout.widthReservedRightOfFolderTree(
-            isSplitViewVisible: isSplitViewVisible,
-            isPreviewVisible: isPreviewVisible
-        )
-        return CGFloat(clampedDouble(
-            storedFolderWidth,
-            min: Double(TerminalFileManagerLayout.minimumFolderTreeWidth),
-            max: max(
-                Double(TerminalFileManagerLayout.minimumFolderTreeWidth),
-                Double(totalWidth - reserved)
-            )
-        ))
-    }
-
-    static func clampedPreviewWidth(
-        totalWidth: CGFloat,
-        folderWidth: CGFloat,
-        storedPreviewWidth: Double,
-        isFolderTreeVisible: Bool,
-        isSplitViewVisible: Bool
-    ) -> CGFloat {
-        let reserved = TerminalFileManagerLayout.widthReservedLeftOfPreview(
-            currentFolderWidth: folderWidth,
-            isFolderTreeVisible: isFolderTreeVisible,
-            isSplitViewVisible: isSplitViewVisible
-        )
-        return CGFloat(clampedDouble(
-            storedPreviewWidth,
-            min: Double(TerminalFileManagerLayout.minimumPreviewPaneWidth),
-            max: max(
-                Double(TerminalFileManagerLayout.minimumPreviewPaneWidth),
-                Double(totalWidth - reserved)
-            )
-        ))
-    }
-
 }
 
 #endif
