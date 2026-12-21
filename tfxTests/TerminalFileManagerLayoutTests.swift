@@ -1,5 +1,7 @@
 #if os(macOS)
+import AppKit
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import tfx
 
@@ -117,6 +119,66 @@ struct TerminalFileManagerLayoutTests {
         #expect(layout.folderWidth == TerminalFileManagerLayout.minimumFolderTreeWidth)
         #expect(layout.fileAreaWidth == TerminalFileManagerLayout.minimumFilePaneWidth * 2 + 1)
         #expect(layout.folderWidth + layout.fileAreaWidth + layout.previewWidth + 2 == 823)
+    }
+
+    @Test
+    @MainActor
+    func previewHostWidthStaysStableWhenPaneContentChanges() {
+        for isSplitViewVisible in [false, true] {
+            let pane = MainPaneSplitView(
+                folderContent: AnyView(Color.clear.frame(width: 240, height: 40)),
+                fileAreaContent: AnyView(Color.clear.frame(width: 500, height: 40)),
+                previewContent: AnyView(Color.clear.frame(width: 320, height: 40)),
+                isFolderVisible: true,
+                isPreviewVisible: true,
+                folderWidth: .constant(220),
+                previewWidth: .constant(320),
+                isSplitViewVisible: isSplitViewVisible,
+                fileAreaMinimumWidth: TerminalFileManagerLayout.minimumFileAreaWidth(
+                    isSplitViewVisible: isSplitViewVisible
+                ),
+                minimumWindowHeight: TerminalFileManagerLayout.minimumWindowHeight(isTerminalPaneVisible: false)
+            )
+            let coordinator = pane.makeCoordinator()
+            let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 1_400, height: 600))
+            split.isVertical = true
+            split.delegate = coordinator
+            coordinator.splitView = split
+
+            let folderHost = coordinator.makeHost(for: pane.folderContent)
+            let fileAreaHost = coordinator.makeHost(for: pane.fileAreaContent)
+            let previewHost = coordinator.makeHost(for: pane.previewContent)
+            split.addSubview(folderHost)
+            split.addSubview(fileAreaHost)
+            split.addSubview(previewHost)
+            coordinator.folderHost = folderHost
+            coordinator.fileAreaHost = fileAreaHost
+            coordinator.previewHost = previewHost
+
+            coordinator.applyResolvedFrames(in: split)
+            let initialPreviewFrame = previewHost.frame
+            #expect(initialPreviewFrame.width == 320)
+
+            coordinator.updateHost(
+                folderHost,
+                with: AnyView(Color.clear.frame(width: 1_100, height: 40))
+            )
+            coordinator.updateHost(
+                fileAreaHost,
+                with: AnyView(Color.clear.frame(width: 900, height: 40))
+            )
+            coordinator.updateHost(
+                previewHost,
+                with: AnyView(Color.clear.frame(width: 1_200, height: 40))
+            )
+
+            for host in [folderHost, fileAreaHost, previewHost] {
+                #expect(host.sizingOptions.isEmpty)
+            }
+            #expect(previewHost.frame == initialPreviewFrame)
+            split.layoutSubtreeIfNeeded()
+            #expect(previewHost.frame == initialPreviewFrame)
+        }
     }
 
     @Test

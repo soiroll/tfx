@@ -225,6 +225,9 @@ struct MainPaneSplitView: NSViewRepresentable {
         func makeHost(for content: AnyView) -> NSHostingView<AnyView> {
             let host = NSHostingView(rootView: content)
             host.translatesAutoresizingMaskIntoConstraints = true
+            // The resolver owns pane widths, so hosted content must not
+            // publish intrinsic size constraints back to the split view.
+            host.sizingOptions = []
             // CRUCIAL: NSHostingView does NOT clip its content to the
             // host's frame by default. When SwiftUI lays out content
             // with an intrinsic width wider than the frame
