@@ -146,6 +146,8 @@ struct MainPaneSplitView: NSViewRepresentable {
         // Refresh SwiftUI content inside each hosted subview so
         // upstream state changes (active pane highlight, file
         // list updates, etc.) propagate through.
+        context.coordinator.isUpdatingHostedContent = true
+        defer { context.coordinator.isUpdatingHostedContent = false }
         context.coordinator.updateHost(context.coordinator.folderHost, with: folderContent)
         context.coordinator.updateHost(context.coordinator.fileAreaHost, with: fileAreaContent)
         context.coordinator.updateHost(context.coordinator.previewHost, with: previewContent)
@@ -178,6 +180,11 @@ struct MainPaneSplitView: NSViewRepresentable {
         var folderHost: NSHostingView<AnyView>!
         var fileAreaHost: NSHostingView<AnyView>!
         var previewHost: NSHostingView<AnyView>!
+
+        /// Content refreshes and resolver writes can also emit resize
+        /// notifications. Those frames are layout output, not divider input.
+        var isUpdatingHostedContent = false
+        private var isApplyingResolvedFrames = false
 
         /// The header-driven minimum content width that SwiftUI
         /// propagates into `NSWindow.contentMinSize` from the view
@@ -319,6 +326,9 @@ struct MainPaneSplitView: NSViewRepresentable {
         }
 
         func applyResolvedFrames(in splitView: NSSplitView) {
+            guard !isApplyingResolvedFrames else { return }
+            isApplyingResolvedFrames = true
+            defer { isApplyingResolvedFrames = false }
             guard let folder = folderHost,
                   let fileArea = fileAreaHost,
                   let preview = previewHost else { return }
@@ -458,17 +468,15 @@ struct MainPaneSplitView: NSViewRepresentable {
             proposedEffectiveRect
         }
 
-        /// Persist user-drag results back to PortableStorage. Skipped:
-        /// - during `inLiveResize` (window itself being resized),
-        ///   because window resize legitimately changes file area
-        ///   width but pane widths shouldn't be touched (and we
-        ///   don't write them back regardless);
+        /// Persist native divider-drag results back to PortableStorage.
+        /// Content refreshes, resolver writes, and window resizing do not
+        /// represent changes to the user's stored width preferences.
         func splitViewDidResizeSubviews(_ notification: Notification) {
+            guard !isUpdatingHostedContent, !isApplyingResolvedFrames else { return }
             guard let split = splitView,
                   let folder = folderHost,
                   let preview = previewHost else { return }
-            // Window live-resize is the only "external" event we
-            // want to ignore here — its delegate firings reflect
+            // Window live-resize delegate firings reflect
             // NSSplitView's clamping decisions, not user intent.
             // `split.inLiveResize` is too broad: it is ALSO true
             // during a divider drag (NSSplitView puts itself into
@@ -480,6 +488,11 @@ struct MainPaneSplitView: NSViewRepresentable {
                 paneLog("splitViewDidResizeSubviews: skip (window live resize) | folder=\(folder.frame.width) preview=\(preview.frame.width)")
                 return
             }
+
+            // Only native divider tracking represents a width preference.
+            // Replacing hosted content when navigating folders also resizes
+            // subviews; persisting those transient frames resets the preview.
+            guard split.inLiveResize else { return }
 
             // Read post-drag side-pane frames and persist the values
             // if they differ from the stored preference. Forced
