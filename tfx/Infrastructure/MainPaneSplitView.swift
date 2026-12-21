@@ -92,7 +92,7 @@ struct MainPaneSplitView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSSplitView {
-        let split = NSSplitView()
+        let split = PaneTrackingSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
         split.translatesAutoresizingMaskIntoConstraints = false
@@ -345,7 +345,7 @@ struct MainPaneSplitView: NSViewRepresentable {
             let previewVisible = parent.isPreviewVisible
 
             let windowLive = splitView.window?.inLiveResize ?? false
-            let isDividerDrag = splitView.inLiveResize && !windowLive
+            let isDividerDrag = (splitView as? PaneTrackingSplitView)?.isTrackingPaneDivider == true
             if !previewVisible {
                 displayedPreviewWidth = nil
             }
@@ -492,7 +492,7 @@ struct MainPaneSplitView: NSViewRepresentable {
             // Only native divider tracking represents a width preference.
             // Replacing hosted content when navigating folders also resizes
             // subviews; persisting those transient frames resets the preview.
-            guard split.inLiveResize else { return }
+            guard (split as? PaneTrackingSplitView)?.isTrackingPaneDivider == true else { return }
 
             // Read post-drag side-pane frames and persist the values
             // if they differ from the stored preference. Forced
@@ -555,6 +555,28 @@ struct MainPaneSplitView: NSViewRepresentable {
             // wider preview raises the window floor.
             applyContentMinSize()
         }
+    }
+}
+
+/// Marks only actual mouse drags that begin on a visible split divider.
+/// `NSSplitView.inLiveResize` can also be true during layout changes
+/// caused by hosted SwiftUI content updates, so it is not a reliable
+/// signal that a user changed a pane width.
+private final class PaneTrackingSplitView: NSSplitView {
+    private(set) var isTrackingPaneDivider = false
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        isTrackingPaneDivider = subviews.enumerated().contains { entry in
+            let index = entry.offset
+            let pane = entry.element
+            guard index < subviews.count - 1, pane.frame.width > 0 else { return false }
+            let nextPane = subviews[index + 1]
+            guard nextPane.frame.width > 0 else { return false }
+            return abs(point.x - pane.frame.maxX) <= max(8, dividerThickness)
+        }
+        defer { isTrackingPaneDivider = false }
+        super.mouseDown(with: event)
     }
 }
 #endif
