@@ -152,23 +152,14 @@ struct MainPaneSplitView: NSViewRepresentable {
         context.coordinator.updateHost(context.coordinator.fileAreaHost, with: fileAreaContent)
         context.coordinator.updateHost(context.coordinator.previewHost, with: previewContent)
 
+        // Root replacement can trigger AppKit layout immediately. Restore
+        // resolver-owned frames in this update, before they can be displayed.
+        context.coordinator.applyVisibility(animated: false)
+        context.coordinator.applyResolvedFrames(in: nsView)
+
         DispatchQueue.main.async {
-            // Order:
-            //   1. `applyContentMinSize` updates the window floor
-            //      to the hard minimums for the current pane set.
-            //   2. `applyVisibility` flips `isHidden` on the side
-            //      hosts; our `resizeSubviewsWithOldSize` reads
-            //      these flags to decide which panes get width.
-            //
-            // Pane visibility changes intentionally do not resize
-            // the window. The current content width is reallocated
-            // inside the split view instead.
+            // Keep window minimum updates outside SwiftUI's update pass.
             context.coordinator.applyContentMinSize()
-            context.coordinator.applyVisibility(animated: false)
-            context.coordinator.applyResolvedFrames(in: nsView)
-            DispatchQueue.main.async {
-                context.coordinator.applyResolvedFrames(in: nsView)
-            }
         }
     }
 
@@ -391,12 +382,15 @@ struct MainPaneSplitView: NSViewRepresentable {
             let fileAreaWidth = max(0, totalWidth - folderWidth - previewWidth - dividersShown)
 
             var x: CGFloat = 0
-            folder.frame = NSRect(x: x, y: 0, width: folderWidth, height: totalHeight)
+            let folderFrame = NSRect(x: x, y: 0, width: folderWidth, height: totalHeight)
+            if folder.frame != folderFrame { folder.frame = folderFrame }
             if folderVisible { x += folderWidth + divider }
-            fileArea.frame = NSRect(x: x, y: 0, width: fileAreaWidth, height: totalHeight)
+            let fileAreaFrame = NSRect(x: x, y: 0, width: fileAreaWidth, height: totalHeight)
+            if fileArea.frame != fileAreaFrame { fileArea.frame = fileAreaFrame }
             x += fileAreaWidth
             if previewVisible { x += divider }
-            preview.frame = NSRect(x: x, y: 0, width: previewWidth, height: totalHeight)
+            let previewFrame = NSRect(x: x, y: 0, width: previewWidth, height: totalHeight)
+            if preview.frame != previewFrame { preview.frame = previewFrame }
             if previewVisible, windowLive {
                 displayedPreviewWidth = Double(previewWidth)
             }
@@ -475,7 +469,7 @@ struct MainPaneSplitView: NSViewRepresentable {
         /// Content refreshes, resolver writes, and window resizing do not
         /// represent changes to the user's stored width preferences.
         func splitViewDidResizeSubviews(_ notification: Notification) {
-            guard !isUpdatingHostedContent, !isApplyingResolvedFrames else { return }
+            guard !isApplyingResolvedFrames else { return }
             guard let split = splitView,
                   let folder = folderHost,
                   let preview = previewHost else { return }
@@ -495,7 +489,13 @@ struct MainPaneSplitView: NSViewRepresentable {
             // Only native divider tracking represents a width preference.
             // Replacing hosted content when navigating folders also resizes
             // subviews; persisting those transient frames resets the preview.
-            guard (split as? PaneTrackingSplitView)?.isTrackingPaneDivider == true else { return }
+            guard (split as? PaneTrackingSplitView)?.isTrackingPaneDivider == true else {
+                // Hosted root updates can transiently resize panes too.
+                // Correct them synchronously, including during replacement.
+                applyResolvedFrames(in: split)
+                return
+            }
+            guard !isUpdatingHostedContent else { return }
 
             // Read post-drag side-pane frames and persist the values
             // if they differ from the stored preference. Forced

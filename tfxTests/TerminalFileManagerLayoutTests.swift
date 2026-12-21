@@ -155,6 +155,11 @@ struct TerminalFileManagerLayoutTests {
             coordinator.fileAreaHost = fileAreaHost
             coordinator.previewHost = previewHost
 
+            let window = NSWindow(
+                contentRect: split.frame, styleMask: .borderless, backing: .buffered, defer: false
+            )
+            window.contentView = split
+            defer { window.contentView = nil }
             coordinator.applyResolvedFrames(in: split)
             let initialPreviewFrame = previewHost.frame
             #expect(initialPreviewFrame.width == 320)
@@ -177,6 +182,29 @@ struct TerminalFileManagerLayoutTests {
             }
             #expect(previewHost.frame == initialPreviewFrame)
             split.layoutSubtreeIfNeeded()
+            #expect(previewHost.frame == initialPreviewFrame)
+
+            let configuration = PreviewConfigurationStore()
+            let shortcuts = ShortcutStore()
+            let file = URL(fileURLWithPath: #filePath)
+            for urls in [[file], [file.deletingLastPathComponent()], []] {
+                coordinator.updateHost(previewHost, with: AnyView(
+                    PreviewPane(urls: urls)
+                        .environmentObject(configuration)
+                        .environmentObject(shortcuts)
+                ))
+                split.layoutSubtreeIfNeeded()
+                #expect(previewHost.frame == initialPreviewFrame)
+            }
+
+            // Simulate an AppKit divider adjustment outside mouse tracking.
+            // Check immediately, before any queued SwiftUI update can repair it.
+            split.setPosition(initialPreviewFrame.minX - 120, ofDividerAt: 1)
+            #expect(previewHost.frame == initialPreviewFrame)
+
+            split.setFrameSize(NSSize(width: 800, height: 600))
+            #expect(previewHost.frame.maxX == split.bounds.width)
+            split.setFrameSize(NSSize(width: 1_400, height: 600))
             #expect(previewHost.frame == initialPreviewFrame)
         }
     }
