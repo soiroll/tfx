@@ -18,6 +18,7 @@ Project documentation is written in English by default. `README.ja.md` is the Ja
 | Document | Purpose |
 | --- | --- |
 | [`docs/detailed-design.md`](detailed-design.md) | Current architecture, state model, file operations, persistence, limitations, and test focus. |
+| [`docs/file-transfer-design.ja.md`](file-transfer-design.ja.md) | Japanese audit and design record for asynchronous folder navigation and file transfer jobs, including P0 / P1 behavior and the P2 backlog. |
 | [`docs/code-organization.md`](code-organization.md) | Source layout, naming rules, and placement rules for Swift files. |
 | [`docs/file-manager-implementation-plan.md`](file-manager-implementation-plan.md) | Implementation history and phase status for the file manager feature set. |
 | [`docs/pane-layout-refactor-plan.md`](pane-layout-refactor-plan.md) | Planned pane-layout behavior and phased refactor plan for non-resizing pane toggles and temporary file-list split resizing. |
@@ -29,6 +30,7 @@ Project documentation is written in English by default. `README.ja.md` is the Ja
 - Update `README.md` and `README.ja.md` together when user-facing behavior changes.
 - Update `docs/configuration.md` and `docs/configuration.ja.md` when user-editable configuration keys, file locations, defaults, or validation rules change.
 - Update `docs/detailed-design.md` when the current architecture or behavior changes.
+- Update `docs/file-transfer-design.ja.md` alongside the English detailed design and roadmap when folder navigation or file transfer behavior and backlog status change.
 - Update `docs/file-manager-implementation-plan.md` when a planned phase changes status.
 - Update `docs/pane-layout-refactor-plan.md` while the pane-layout refactor is being planned or implemented.
 - Update `docs/development-roadmap.md` when future work is completed, removed, or reprioritized.
