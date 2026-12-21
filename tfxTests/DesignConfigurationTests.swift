@@ -20,9 +20,10 @@ struct DesignConfigurationTests {
     }
 
     @Test
-    func configFileIsBesideApplicationBundle() {
+    func configFileUsesUserApplicationSupport() {
         let app = URL(fileURLWithPath: "/Applications/Portable Folder/tfx.app", isDirectory: true)
-        let expected = URL(fileURLWithPath: "/Applications/Portable Folder/config.toml")
+        let expected = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("tfx/config.toml")
         #expect(DesignConfigurationLoader.configFileURL(bundleURL: app) == expected)
     }
 

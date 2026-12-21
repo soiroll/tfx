@@ -44,27 +44,15 @@ enum DesignConfigurationLoader {
         let configURL = configFileURL()
         let directoryURL = configURL.deletingLastPathComponent()
 
-        if !fileManager.fileExists(atPath: directoryURL.path) {
-            try fileManager.createDirectory(
-                at: directoryURL,
-                withIntermediateDirectories: true
-            )
-        }
-
+        try PortablePaths.ensureDirectory(at: directoryURL, fileManager: fileManager)
+        try PortablePaths.migrateConfiguration(
+            from: Bundle.main.bundleURL.deletingLastPathComponent(),
+            to: directoryURL, fileManager: fileManager
+        )
         if !fileManager.fileExists(atPath: configURL.path) {
-            let legacyDirectory = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("tfx", isDirectory: true)
-            let legacyConfig = legacyDirectory?.appendingPathComponent(fileName)
-            if let legacyDirectory, let legacyConfig,
-               fileManager.fileExists(atPath: legacyConfig.path) {
-                let legacyScripts = legacyDirectory.appendingPathComponent("scripts", isDirectory: true)
-                let scripts = directoryURL.appendingPathComponent("scripts", isDirectory: true)
-                if fileManager.fileExists(atPath: legacyScripts.path), !fileManager.fileExists(atPath: scripts.path) {
-                    try fileManager.copyItem(at: legacyScripts, to: scripts)
-                }
-                try fileManager.copyItem(at: legacyConfig, to: configURL)
-            } else {
-                try Data(defaultConfigSource.utf8).write(to: configURL, options: .withoutOverwriting)
+            do { try Data(defaultConfigSource.utf8).write(to: configURL, options: .withoutOverwriting) }
+            catch {
+                guard fileManager.fileExists(atPath: configURL.path) else { throw error }
             }
         }
 

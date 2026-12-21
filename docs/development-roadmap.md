@@ -11,7 +11,7 @@ Project documentation should be written in English by default. `README.md` is th
 - Do not allow moving real folders within the folder tree.
 - Allow dragging files from the file view onto folders in the folder tree.
 - Treat pinned folders as shortcuts. Only their order in the `PINNED` section can be changed.
-- Store `config.toml` and user command scripts beside `tfx.app`, allowing the app and its settings to move together.
+- Store configuration, user command scripts, UI state, and ZIP preview cache under `~/Library/Application Support/tfx/`.
 - Use TOML for declarative configuration, Lua for dynamic extension, and a sibling `state.plist` for UI state such as window size and pane widths.
 - Sandbox Lua in the initial implementation. Do not allow file mutation or external command execution.
 
@@ -269,11 +269,10 @@ Goal:
 
 - Introduce user-editable configuration so later items can build on it. This is the hub for §2.9, §2.10, §2.11, §2.12, and §2.13.
 
-Configuration directory beside the app bundle:
+User-scoped configuration directory:
 
 ```text
-/path/to/tfx/
-├── tfx.app
+~/Library/Application Support/tfx/
 ├── config.toml
 └── scripts/
 ```
@@ -298,7 +297,7 @@ mono = "monospace"
 size = 13
 ```
 
-`config.toml` is created beside `tfx.app` on demand at launch if it does not exist. If it is missing and `~/Library/Application Support/tfx/config.toml` exists, tfx copies that file and the legacy `scripts` directory beside the app. Existing configuration files are never overwritten. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
+`config.toml` is created beside `tfx.app` on demand at launch if it does not exist. Missing configuration and scripts are copied from the former app-adjacent location, retaining the source. Existing configuration files are never overwritten. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
 
 Tasks:
 

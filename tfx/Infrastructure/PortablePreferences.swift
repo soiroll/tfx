@@ -3,16 +3,18 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-/// Per-copy UI state stored beside the application bundle. The cached
+/// User-scoped UI state stored in Application Support. The cached
 /// values are safe to read from rendering and diagnostic code on any thread.
 nonisolated final class PortablePreferences: @unchecked Sendable {
     static let shared = PortablePreferences(
-        fileURL: PortablePaths.directory().appendingPathComponent("state.plist")
+        fileURL: PortablePaths.directory().appendingPathComponent("state.plist"),
+        legacyFileURL: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("state.plist")
     )
 
     static let didChange = Notification.Name("PortablePreferences.didChange")
     private static let maxStateBytes = 50 * 1024 * 1024
     private let fileURL: URL
+    private let legacyFileURL: URL?
     private let lock = NSLock()
     private var values: [String: Value] = [:]
     private var pending: [String: Change] = [:]
@@ -101,10 +103,12 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
 
     init(
         fileURL: URL,
+        legacyFileURL: URL? = nil,
         legacyDefaults: UserDefaults = .standard,
         legacyDomainName: String? = Bundle.main.bundleIdentifier
     ) {
         self.fileURL = fileURL
+        self.legacyFileURL = legacyFileURL
         do {
             try withFileLock {
                 try loadInitialState(legacyDefaults: legacyDefaults, domainName: legacyDomainName)
@@ -195,6 +199,9 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
         if let existing = try readState() {
             values = existing
             migrationSnapshot = nil
+        } else if let legacyFileURL, let legacy = try readState(at: legacyFileURL) {
+            values = legacy
+            migrationSnapshot = legacy
         } else {
             // The persisted app domain excludes registration defaults, global
             // preferences, and transient command-line argument overrides.
@@ -208,8 +215,8 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
         }
     }
 
-    private func readState() throws -> [String: Value]? {
-        let descriptor = open(fileURL.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)
+    private func readState(at url: URL? = nil) throws -> [String: Value]? {
+        let descriptor = open((url ?? fileURL).path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)
         if descriptor < 0 && errno == ENOENT { return nil }
         guard descriptor >= 0 else { throw Self.posixError() }
         let data = try BoundedFileReader.readRegularDescriptor(descriptor, limit: Self.maxStateBytes)
@@ -230,6 +237,7 @@ nonisolated final class PortablePreferences: @unchecked Sendable {
     }
 
     private func withFileLock(_ body: () throws -> Void) throws {
+        try PortablePaths.ensureDirectory(at: fileURL.deletingLastPathComponent())
         // Lock a separate inode: the state file itself is replaced atomically.
         let lockURL = fileURL.appendingPathExtension("lock")
         let descriptor = open(lockURL.path, O_CREAT | O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)

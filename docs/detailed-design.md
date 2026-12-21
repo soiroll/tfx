@@ -303,7 +303,7 @@ The `..` row is tracked separately through `isParentDirectorySelected`. Pressing
 | Extract Zip | Extracts a zip archive into a unique destination folder named from the archive. |
 
 `AppLaunchConfigurationLoader` reads `[terminal]` and `[openWith]` from
-`config.toml` beside `tfx.app`. Terminal launch accepts either
+`config.toml` under `~/Library/Application Support/tfx/`. Terminal launch accepts either
 an app path or bundle identifier. File open behavior can be overridden per
 extension with app paths or bundle identifiers; unknown extensions keep the
 normal `NSWorkspace` default-app behavior.
@@ -342,7 +342,7 @@ Color tokens are surfaced through `Theme` (`tfx/Theme/Theme.swift`), a struct wi
 
 `DesignTokens` (`tfx/Theme/DesignTokens.swift`) wraps the base colors plus font and opacity tokens. `DesignStore` (`tfx/Theme/ThemeStore.swift`) is an `@MainActor`-isolated `ObservableObject` held by `tfxApp` via `@StateObject`.
 
-`DesignConfigurationLoader` creates and reads `config.toml` beside `tfx.app`. If the new file is missing, it copies `~/Library/Application Support/tfx/config.toml` and its `scripts` directory when available. The first supported TOML subset is deliberately small:
+`DesignConfigurationLoader` creates and reads `config.toml` under `~/Library/Application Support/tfx/`. Missing configuration and scripts are copied independently from the former app-adjacent location; existing destination data takes precedence. The first supported TOML subset is deliberately small:
 
 ```toml
 version = 1
@@ -455,7 +455,7 @@ The persisted flag `Preview.showsRawSource` applies to all eligible files in bot
 
 ### 9.1 Portable UI State Keys
 
-`PortablePaths.directory()` resolves the parent of the app bundle. `PortablePreferences` persists the following keys in a sibling `state.plist`, importing only the listed UI keys from legacy `UserDefaults` if the file is absent. The store provides typed reads, atomic writes, and per-key observation for `@PortableStorage` bindings. Process-local reads use cached values. State reads use the shared `BoundedFileReader` with a 50 MiB state file limit, also enforced by writes. A sibling lock file serializes state mutations and the writer merges the changed key with disk state to retain concurrent updates to other keys. Git trust and user command approvals use the existing user-scoped `UserDefaults` stores.
+`PortablePaths.directory()` resolves `~/Library/Application Support/tfx/`. `PortablePreferences` persists the following keys in `state.plist`, importing only the listed UI keys from the former app-adjacent state file, then legacy `UserDefaults`, if the destination is absent. The store provides typed reads, atomic writes, and per-key observation for `@PortableStorage` bindings. Process-local reads use cached values. State reads use the shared `BoundedFileReader` with a 50 MiB state file limit, also enforced by writes. A sibling lock file serializes state mutations and the writer merges the changed key with disk state to retain concurrent updates to other keys. Git trust and user command approvals use the existing user-scoped `UserDefaults` stores.
 
 | Key | Meaning |
 | --- | --- |
@@ -491,7 +491,7 @@ Pinned folders are displayed in the saved array order. New pinned folders are ap
 
 ### 9.3 ZIP Preview Cache
 
-`PreviewCache` lazily creates a unique private `.tfx-preview-cache-<UUID>` directory beside the app. The cache retains the existing 64-entry and 256 MiB bounds, private extraction subdirectories, eviction and normal-exit cleanup. Failed extraction removes the partial entry. No other process's cache is adopted or evicted. After abnormal termination, the remaining directories can be removed when all tfx processes are stopped. The destination-local staging used for file mutations and the short-path local forwarding socket remain independent of this cache.
+`PreviewCache` lazily creates a unique private `.tfx-preview-cache-<UUID>` directory under the user Application Support directory. The cache retains the existing 64-entry and 256 MiB bounds, private extraction subdirectories, eviction and normal-exit cleanup. Failed extraction removes the partial entry. No other process's cache is adopted or evicted. After abnormal termination, the remaining directories can be removed when all tfx processes are stopped. The destination-local staging used for file mutations and the short-path local forwarding socket remain independent of this cache.
 
 ## 10. Keyboard Design
 
@@ -523,7 +523,7 @@ Pinned folders are displayed in the saved array order. New pinned folders are ap
 | Command + Shift + . | Toggle hidden files. |
 
 Shortcut defaults live in `Shortcuts` / `ShortcutAction`. `ShortcutStore` loads
-`config.toml` beside `tfx.app`, merges `[shortcuts]` overrides on top
+`config.toml` under `~/Library/Application Support/tfx/`, merges `[shortcuts]` overrides on top
 of the built-in defaults, and falls back to defaults if a shortcut is invalid
 or conflicts with another action. Toolbar bindings, hover help, View-menu
 bindings, file-list context menu shortcuts, and keyboard handling read from the
@@ -602,3 +602,26 @@ Same-name conflicts are not treated as errors. They are handled through a dedica
 - Unique destination generation for same-name conflicts.
 - `PreviewKind` extension and UTType detection.
 - Markdown HTML escaping.
+
+
+### Storage location decision (2026-12-21)
+
+The user selected `~/Library/Application Support/tfx/` for configuration, user scripts,
+UI state, and ZIP preview cache. This keeps runtime writes outside the signed app
+bundle and supports installing the app in Applications. All copies run by the same
+macOS user share the directory. Execution approvals remain in their existing OS
+preferences stores.
+
+`PortablePaths` resolves and creates the data directory; configuration, UI state,
+and preview cache each ensure their parent independently. Configuration migration
+copies missing `config.toml` and `scripts` from the former app-adjacent directory.
+UI migration prefers the destination state, then the old adjacent state, then the
+allowlisted legacy preferences. Source data is retained; cache and lock files are
+not imported. Invalid UI state retains the existing bounded-read failure behavior.
+Failures use the existing configuration alert, UI logging/retry, or preview error
+paths. No alternate storage directory is selected implicitly.
+
+Acceptance checks cover first-time parent creation, existing destination priority,
+independent scripts migration, source retention, UI key filtering, and ZIP cache
+placement. No storage-location decisions remain open. App bundle contents are not
+modified by these stores.

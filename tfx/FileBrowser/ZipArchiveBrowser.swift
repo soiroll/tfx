@@ -338,6 +338,7 @@ private nonisolated final class PreviewCache: @unchecked Sendable {
         if let cacheRoot { return cacheRoot }
 
         let parent = PortablePaths.directory()
+        try PortablePaths.ensureDirectory(at: parent)
         let root = parent.appendingPathComponent(
             ".tfx-preview-cache-\(UUID().uuidString)",
             isDirectory: true

@@ -62,7 +62,7 @@ English | [日本語](README.ja.md)
 
 ## Installation
 
-Build locally with `./scripts/build_release_app.sh`. Move the resulting `tfx.app` to a writable directory of your choice and launch it from Finder or your launcher. Configuration is stored beside the app.
+Build locally with `./scripts/build_release_app.sh`. Move the resulting `tfx.app` to Applications or another directory and launch it from Finder or your launcher. Configuration is stored in `~/Library/Application Support/tfx/`.
 
 ## Build
 
@@ -192,8 +192,7 @@ The sync button moves the active file pane, while `open -a tfx .` and `tfx` alwa
 tfx creates and reads its user configuration from:
 
 ```text
-/path/to/tfx/
-├── tfx.app
+~/Library/Application Support/tfx/
 ├── config.toml
 ├── scripts/                 (when present)
 ├── state.plist               (saved UI state)
@@ -201,9 +200,9 @@ tfx creates and reads its user configuration from:
 └── .tfx-preview-cache-*/     (temporary ZIP previews)
 ```
 
-The folder containing `tfx.app` must be writable. If the new configuration file is missing, tfx copies an existing `config.toml` and `scripts` from `~/Library/Application Support/tfx/`.
+All app copies run by the same user share this directory. Existing destination files take precedence; missing configuration, scripts, and UI state are copied from the former directory beside the app. Source files are retained.
 
-Move the entire folder to carry your settings, pins, tabs, and layout with the app. Existing UI preferences are imported from the legacy macOS preferences when `state.plist` is first created. Git and user-command execution approvals remain in macOS user preferences. See [storage and portability](docs/configuration.md#storage-and-portability) for limitations and cache cleanup.
+Moving or updating the app leaves this data in place. Existing UI preferences are imported from the legacy macOS preferences when `state.plist` is first created. Git and user-command execution approvals remain in macOS user preferences. See [storage and portability](docs/configuration.md#storage-and-portability) for limitations and cache cleanup.
 
 The current configuration supports compact `[font]`, `[colors]`, `[opacity]`,
 `[shortcuts]`, `[terminal]`, `[openWith]`, `[naming]`, and `[[commands]]` blocks in `config.toml`:

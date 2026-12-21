@@ -40,6 +40,66 @@ struct PortablePreferencesTests {
         return Fixture(directory: directory, defaults: defaults, suite: suite)
     }
 
+    private final class InterruptedCopyFileManager: FileManager, @unchecked Sendable {
+        override func copyItem(at srcURL: URL, to dstURL: URL) throws {
+            try Data("partial".utf8).write(to: dstURL)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    @Test
+    func failedConfigurationCopyIsNotPublishedAndCanBeRetried() throws {
+        let fixture = try fixture()
+        defer { fixture.cleanUp() }
+        let source = fixture.directory.appendingPathComponent("old")
+        let destination = fixture.directory.appendingPathComponent("new")
+        try PortablePaths.ensureDirectory(at: source)
+        try Data("complete".utf8).write(to: source.appendingPathComponent("config.toml"))
+        #expect(throws: (any Error).self) {
+            try PortablePaths.migrateConfiguration(from: source, to: destination,
+                                                   fileManager: InterruptedCopyFileManager())
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        try PortablePaths.migrateConfiguration(from: source, to: destination)
+        #expect(try String(contentsOf: destination.appendingPathComponent("config.toml"), encoding: .utf8) == "complete")
+    }
+
+    @Test
+    func importsSiblingStateIntoMissingParentAndPreservesNewState() throws {
+        let fixture = try fixture()
+        defer { fixture.cleanUp() }
+        let old = fixture.directory.appendingPathComponent("old.plist")
+        try PropertyListSerialization.data(fromPropertyList: [widthKey: 451.0, "approvedUserCommands.v1": ["x": "y"]], format: .binary, options: 0).write(to: old)
+        let destination = fixture.directory.appendingPathComponent("new/state.plist")
+        let store = PortablePreferences(fileURL: destination, legacyFileURL: old,
+                                        legacyDefaults: fixture.defaults, legacyDomainName: fixture.suite)
+        #expect(store.double(forKey: widthKey) == 451)
+        #expect(FileManager.default.fileExists(atPath: old.path))
+        let objects = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: destination), format: nil) as? [String: Any])
+        #expect(objects["approvedUserCommands.v1"] == nil)
+        store.set(500.0, forKey: widthKey)
+        let restored = PortablePreferences(fileURL: destination, legacyFileURL: old)
+        #expect(restored.double(forKey: widthKey) == 500)
+    }
+
+    @Test
+    func configurationMigrationPreservesDestinationAndCopiesScriptsIndependently() throws {
+        let fixture = try fixture()
+        defer { fixture.cleanUp() }
+        let source = fixture.directory.appendingPathComponent("old")
+        let destination = fixture.directory.appendingPathComponent("new")
+        try PortablePaths.ensureDirectory(at: source)
+        try PortablePaths.ensureDirectory(at: destination)
+        try Data("old".utf8).write(to: source.appendingPathComponent("config.toml"))
+        try Data("new".utf8).write(to: destination.appendingPathComponent("config.toml"))
+        try FileManager.default.createDirectory(at: source.appendingPathComponent("scripts"), withIntermediateDirectories: true)
+        try Data("script".utf8).write(to: source.appendingPathComponent("scripts/run.sh"))
+        try PortablePaths.migrateConfiguration(from: source, to: destination)
+        #expect(try String(contentsOf: destination.appendingPathComponent("config.toml"), encoding: .utf8) == "new")
+        #expect(try String(contentsOf: destination.appendingPathComponent("scripts/run.sh"), encoding: .utf8) == "script")
+        #expect(FileManager.default.fileExists(atPath: source.appendingPathComponent("config.toml").path))
+    }
+
     @Test
     func migrationPreservesUITypesAndExcludesApprovals() throws {
         let fixture = try fixture()

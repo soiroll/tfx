@@ -62,7 +62,7 @@ Version: **0.10.1**
 
 ## インストール
 
-`./scripts/build_release_app.sh` でローカルビルドします。生成された `tfx.app` を任意の書き込み可能なフォルダに移動し、Finder やランチャーから起動できます。設定ファイルはアプリと同じフォルダに保存されます。
+`./scripts/build_release_app.sh` でローカルビルドします。生成された `tfx.app` を Applications などに移動し、Finder やランチャーから起動できます。設定ファイルは `~/Library/Application Support/tfx/` に保存されます。
 
 ## ビルド
 
@@ -192,8 +192,7 @@ tfx                    # 同じ動作（open を使わない場合）
 tfx はユーザー設定を次の場所に作成し、読み込みます。
 
 ```text
-/path/to/tfx/
-├── tfx.app
+~/Library/Application Support/tfx/
 ├── config.toml
 ├── scripts/                 （存在する場合）
 ├── state.plist               （UI の復元情報）
@@ -201,9 +200,9 @@ tfx はユーザー設定を次の場所に作成し、読み込みます。
 └── .tfx-preview-cache-*/     （ZIP プレビューの一時ファイル）
 ```
 
-`tfx.app` と同じフォルダに書き込み権限が必要です。既存の `~/Library/Application Support/tfx/` に設定がある場合、新しい設定ファイルが存在しないときに `config.toml` と `scripts` をコピーします。
+同じユーザーのアプリはこの保存先を共有します。既存ファイルを優先し、不足する設定・スクリプト・UI 状態は以前のアプリ隣接フォルダからコピーします。移行元は削除しません。
 
-フォルダごと移動すると、設定、ピン留め、タブ、画面構成も持ち運べます。`state.plist` の初回作成時には既存の macOS ユーザー設定から UI の復元情報を引き継ぎます。Git とユーザーコマンドの実行承認は macOS のユーザー設定に保存されます。制限事項やキャッシュの削除については [保存先と持ち運び](docs/configuration.ja.md#保存先と持ち運び) を参照してください。
+アプリを移動・更新しても、この保存先は変わりません。`state.plist` の初回作成時には既存の macOS ユーザー設定から UI の復元情報を引き継ぎます。Git とユーザーコマンドの実行承認は macOS のユーザー設定に保存されます。制限事項やキャッシュの削除については [保存先と持ち運び](docs/configuration.ja.md#保存先と持ち運び) を参照してください。
 
 現在対応している設定は、`config.toml` のコンパクトな `[font]`、`[colors]`、`[opacity]`、
 `[shortcuts]`、`[terminal]`、`[openWith]`、`[naming]`、`[[commands]]` ブロックです。

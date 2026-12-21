@@ -5,8 +5,7 @@ English | [日本語](configuration.ja.md)
 tfx stores user-editable configuration in:
 
 ```text
-/path/to/tfx/
-├── tfx.app
+~/Library/Application Support/tfx/
 ├── config.toml
 ├── scripts/
 ├── state.plist
@@ -14,7 +13,7 @@ tfx stores user-editable configuration in:
 └── .tfx-preview-cache-*/
 ```
 
-The folder containing `tfx.app` must be writable. If the new configuration file is missing, tfx copies an existing `config.toml` and `scripts` from `~/Library/Application Support/tfx/`.
+All app copies run by the same user share this directory. Existing destination files take precedence; missing configuration, scripts, and UI state are copied from the former directory beside the app. Source files are retained.
 
 The main configuration file is `config.toml`. It contains design settings,
 startup layout settings, shortcut overrides, terminal-app settings,
@@ -30,9 +29,9 @@ another editor are picked up when returning to tfx.
 - `state.plist` contains saved UI state, including pane visibility and widths, window frame, tabs, recent folders, pins, sidebar section state, editor selection, preview mode, and diagnostic settings. When absent, the app imports the supported legacy UI keys from macOS preferences. Existing state takes precedence. The legacy preferences are retained. The lock file coordinates writes by multiple instances. Unsupported keys are ignored and omitted on the next changed write. If persistence fails, the app logs the error and keeps current changes in memory, retrying on subsequent writes. An existing corrupt file is preserved.
 - `.tfx-preview-cache-*` directories contain temporary ZIP preview materializations, with a per-process limit of 64 entries and 256 MiB. Each process uses private directories and removes its cache on normal exit. After a crash or forced quit, close all tfx instances before manually removing leftover preview cache directories.
 - Git trust and user-command execution approvals stay in the macOS user preferences domain. Memory-only caches and non-persistent WebKit views require no portable files. The local forwarding socket uses `/tmp` because Unix socket paths have a length limit. File-copy and archive-extraction staging stays on the destination filesystem for safe publication. macOS and external processes may also create their own data outside the app folder.
-- Keep the containing folder writable and controlled by your user account. A read-only location prevents saving UI state or creating ZIP preview files. State can contain sensitive paths, so consider where you copy or sync the folder. Absolute paths may refer to missing files on another machine. Concurrent instances sharing one folder also share its saved state, with the last save of a given key taking precedence.
+- Keep the Application Support directory writable and controlled by your user account. A read-only location prevents saving UI state or creating ZIP preview files. State can contain sensitive paths, so consider where you copy or sync the folder. Absolute paths may refer to missing files on another machine. Concurrent instances run by the same user also share its saved state, with the last save of a given key taking precedence.
 
-Quit tfx before transferring the folder or changing `state.plist` manually. Transfer the app, `config.toml`, scripts, and `state.plist` together. Temporary preview directories and the coordination lock file can be omitted from a backup made while all instances are stopped.
+Quit tfx before transferring the folder or changing `state.plist` manually. Copy `config.toml`, scripts, and `state.plist` to transfer your settings. Temporary preview directories and the coordination lock file can be omitted from a backup made while all instances are stopped.
 
 ## Current Scope
 
