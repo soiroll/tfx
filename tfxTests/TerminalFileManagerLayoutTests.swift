@@ -351,6 +351,20 @@ struct TerminalFileManagerLayoutTests {
     }
 
     @Test
+    func fileSplitRefreshIgnoresTemporaryWidthsAndRounding() {
+        var ratio: CGFloat = 0.61
+        for width: CGFloat in [586, 0, 300, 587, 586] {
+            ratio = PaneLayoutResolver.fileSplitRatioAfterResize(
+                totalWidth: width, dividerWidth: 1, ratio: ratio
+            )
+            #expect(ratio == 0.61)
+        }
+        #expect(PaneLayoutResolver.fileSplitRatioAfterResize(
+            totalWidth: 401, dividerWidth: 1, ratio: ratio
+        ) == 0.5)
+    }
+
+    @Test
     func fileSplitUsesClampedVisibleRatioForNextWidthChange() {
         let wide = PaneLayoutResolver.fileSplit(
             totalWidth: 1_001,

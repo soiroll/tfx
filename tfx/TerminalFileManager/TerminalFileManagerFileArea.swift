@@ -49,12 +49,11 @@ extension TerminalFileManagerView {
                 }
                 .frame(width: totalWidth, height: geometry.size.height)
                 .clipped()
-                .onChange(of: geometry.size.width) { oldValue, newValue in
-                    reconcileFileSplitRatioAfterWidthChange(
-                        oldWidth: oldValue,
-                        newWidth: newValue,
-                        dividerWidth: dividerWidth
+                .onChange(of: geometry.size.width) { _, width in
+                    let ratio = PaneLayoutResolver.fileSplitRatioAfterResize(
+                        totalWidth: width, dividerWidth: dividerWidth, ratio: fileSplitRatio
                     )
+                    if ratio != fileSplitRatio { fileSplitRatio = ratio }
                 }
             }
         } else {
@@ -87,25 +86,6 @@ extension TerminalFileManagerView {
         let proposedLeftWidth = start.availableWidth * start.ratio + CGFloat(translation)
         let clampedLeftWidth = min(max(proposedLeftWidth, minimum), availableWidth - minimum)
         fileSplitRatio = clampedLeftWidth / availableWidth
-    }
-
-    func reconcileFileSplitRatioAfterWidthChange(
-        oldWidth: CGFloat,
-        newWidth: CGFloat,
-        dividerWidth: CGFloat
-    ) {
-        let oldLayout = PaneLayoutResolver.fileSplit(
-            totalWidth: max(0, oldWidth),
-            dividerWidth: dividerWidth,
-            ratio: fileSplitRatio
-        )
-        let newLayout = PaneLayoutResolver.fileSplit(
-            totalWidth: max(0, newWidth),
-            dividerWidth: dividerWidth,
-            ratio: oldLayout.effectiveRatio
-        )
-        guard abs(newLayout.effectiveRatio - fileSplitRatio) > 0.0001 else { return }
-        fileSplitRatio = newLayout.effectiveRatio
     }
 
     func filePane(_ paneID: BrowserPaneID) -> some View {

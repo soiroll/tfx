@@ -80,6 +80,18 @@ enum PaneLayoutResolver {
         )
     }
 
+    /// Only a real minimum-width clamp changes the preferred ratio. A
+    /// transient undersized host or pixel rounding must not move the divider.
+    static func fileSplitRatioAfterResize(
+        totalWidth: CGFloat, dividerWidth: CGFloat, ratio: CGFloat
+    ) -> CGFloat {
+        let available = totalWidth - dividerWidth
+        let minimum = TerminalFileManagerLayout.minimumFilePaneWidth
+        guard available >= minimum * 2 else { return ratio }
+        let lowerBound = minimum / available
+        return min(max(ratio, lowerBound), 1 - lowerBound)
+    }
+
     static func fileSplit(
         totalWidth: CGFloat,
         dividerWidth: CGFloat,
