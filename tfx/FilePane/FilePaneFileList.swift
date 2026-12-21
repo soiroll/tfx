@@ -11,7 +11,9 @@ struct FilePaneFileList: View {
     @Binding var columnWidths: FileListColumnWidths
     let activate: () -> Void
     let executeUserCommand: (UserCommand, [FileItem]) -> Void
+    let onColumnResizeEnded: () -> Void
     @State private var blankSelectionStartY: CGFloat?
+
     var body: some View {
         // Outer alignment is `.leading` so the column-header row hugs
         // the left edge of the pane; without it, `VStack`'s default
@@ -21,7 +23,8 @@ struct FilePaneFileList: View {
             FilePaneHeaderRow(
                 model: model,
                 visibleColumns: visibleColumns,
-                columnWidths: $columnWidths
+                columnWidths: $columnWidths,
+                onColumnResizeEnded: onColumnResizeEnded
             )
 
             ScrollViewReader { proxy in

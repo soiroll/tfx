@@ -6,6 +6,7 @@ struct FilePaneHeaderRow: View {
     @ObservedObject var model: FileBrowserModel
     let visibleColumns: [FileListColumn]
     @Binding var columnWidths: FileListColumnWidths
+    let onColumnResizeEnded: () -> Void
     @State private var columnDragStart: (column: FileListColumn, width: Double)?
     // Column layout is app-wide state (same key the file lists read),
     // so the header's own `@PortableStorage` mirror stays in sync with the
@@ -120,9 +121,10 @@ struct FilePaneHeaderRow: View {
             .font(design.fonts.swiftUIFont(for: .caption, weight: .semibold))
             .foregroundStyle(theme.headerForeground.opacity(design.opacity.headerSecondary))
             .padding(.horizontal, 3)
+            .frame(width: 12, height: 24)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 1)
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         if columnDragStart?.column != column {
                             columnDragStart = (column, columnWidths.width(for: column))
@@ -133,6 +135,7 @@ struct FilePaneHeaderRow: View {
                     }
                     .onEnded { _ in
                         columnDragStart = nil
+                        onColumnResizeEnded()
                     }
             )
             .help("Drag to resize column")

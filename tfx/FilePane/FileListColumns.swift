@@ -102,23 +102,23 @@ enum FileListColumn: String, CaseIterable, Identifiable {
     var minimumWidth: CGFloat {
         switch self {
         case .icon:
-            return 24
-        case .mode:
-            return 44
-        case .name:
-            return 160
-        case .size:
-            return 64
-        case .kind:
-            return 64
-        case .tags:
             return 16
-        case .gitStatus:
-            return 10
-        case .modified, .created:
-            return 120
-        case .permissions:
+        case .mode:
+            return 32
+        case .name:
+            return 80
+        case .size:
+            return 44
+        case .kind:
             return 48
+        case .tags:
+            return 12
+        case .gitStatus:
+            return 12
+        case .modified, .created:
+            return 80
+        case .permissions:
+            return 32
         }
     }
 

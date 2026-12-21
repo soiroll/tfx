@@ -9,6 +9,7 @@ struct FilePane: View {
     let isActivePane: Bool
     let isKeyboardTarget: Bool
     @Binding var columnWidths: FileListColumnWidths
+    @State private var transientColumnWidths: FileListColumnWidths?
     let columnConfiguration: FileListColumnConfiguration
     let activate: () -> Void
     let executeUserCommand: (UserCommand, [FileItem]) -> Void
@@ -21,9 +22,13 @@ struct FilePane: View {
         columnConfiguration.visibleOrderedColumns
     }
 
+    private var displayedColumnWidths: FileListColumnWidths {
+        transientColumnWidths ?? columnWidths
+    }
+
     private var rowMinWidth: CGFloat {
         let columnsWidth = visibleColumns.reduce(0) { partialResult, column in
-            partialResult + columnWidth(column)
+            partialResult + CGFloat(displayedColumnWidths.width(for: column))
         }
         let spacingWidth = max(0, visibleColumns.count - 1) * 12
         return columnsWidth + CGFloat(spacingWidth) + 24
@@ -59,9 +64,13 @@ struct FilePane: View {
                         model: model,
                         isKeyboardTarget: isKeyboardTarget,
                         visibleColumns: visibleColumns,
-                        columnWidths: $columnWidths,
+                        columnWidths: Binding(
+                            get: { displayedColumnWidths },
+                            set: { transientColumnWidths = $0 }
+                        ),
                         activate: activate,
-                        executeUserCommand: executeUserCommand
+                        executeUserCommand: executeUserCommand,
+                        onColumnResizeEnded: commitColumnResize
                     )
                     .frame(width: max(rowMinWidth, geometry.size.width))
                     .background(HorizontalScrollAccess(model: model))
@@ -171,8 +180,10 @@ struct FilePane: View {
         }
     }
 
-    private func columnWidth(_ column: FileListColumn) -> CGFloat {
-        CGFloat(columnWidths.width(for: column))
+    private func commitColumnResize() {
+        guard let transientColumnWidths else { return }
+        columnWidths = transientColumnWidths
+        self.transientColumnWidths = nil
     }
 }
 
