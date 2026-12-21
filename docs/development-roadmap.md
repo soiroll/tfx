@@ -297,7 +297,7 @@ mono = "monospace"
 size = 13
 ```
 
-`config.toml` is created beside `tfx.app` on demand at launch if it does not exist. Missing configuration and scripts are copied from the former app-adjacent location, retaining the source. Existing configuration files are never overwritten. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
+`config.toml` is created under `~/Library/Application Support/tfx/` on demand at launch if it does not exist. Missing configuration and scripts are copied from the former app-adjacent location, retaining the source. Existing destination files are never overwritten. UI state and ZIP preview cache data also live under this directory; Git and user-command approvals remain in the macOS app preferences domain. The initial parser supports `version = 1`, the compact `[font]` block, `[colors]` `#RRGGBB` semantic token overrides, `[opacity]` numeric semantic token overrides, and `[shortcuts]` action bindings.
 
 Tasks:
 
