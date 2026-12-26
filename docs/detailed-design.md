@@ -330,13 +330,13 @@ The file list includes a `Tags` column that renders each tag as a compact colore
 
 ### 8.8 Git Status Indicators
 
-Git status is surfaced through `tfx/Git/GitStatus.swift` (`GitFileStatus` enum + `GitRepositoryStatus` aggregate) and `tfx/Git/GitStatusReader.swift` (background `Process` invocations of `/usr/bin/git`). The reader runs `git rev-parse --show-toplevel` to resolve the work-tree root and `git status --porcelain=v2 -b -z --untracked-files=normal --ignored=no` to read the status table. `LC_ALL=C` and `GIT_OPTIONAL_LOCKS=0` are set so output is locale-stable and `.git/index.lock` is not touched.
+Git status is surfaced through `tfx/Git/GitStatus.swift` (`GitFileStatus` enum + `GitRepositoryStatus` aggregate). `GitRepositoryIdentity` discovers and validates repository metadata without launching Git. `GitRepositoryTrustStore` binds explicit approval to the canonical work tree and metadata fingerprint. `GitStatusReader` runs a fixed, bounded status operation using a verified Apple Git executable, a minimal environment, and an independent process group. The policy accepts ordinary local repositories with permitted configuration and disables automatic status for unsupported metadata. See [Git status configuration](configuration.md#git-status) for the user-facing restrictions.
 
-`FileBrowserModel.gitRepositoryStatus` is `@Published` and assigned only when the most recent fetch lands. Stale fetches are guarded by `GitStatusCancellation` and a re-check that `currentDirectory` still matches the directory the fetch was started for. A per-directory cache (`gitRootCache`) memoizes the work-tree root; `cachedGitRoot(for:)` walks up ancestors so navigating inside a single repository skips `rev-parse` after the first probe.
+`FileBrowserModel.gitRepositoryStatus` is `@Published` and assigned only when the most recent fetch lands. `GitStatusCancellation`, repository revalidation, and current-directory checks guard execution and publication of stale results.
 
 The file list has a `.gitStatus` column (10pt, tightest possible width for one monospaced character) that renders the per-file badge in `GitFileStatus.color`. `FilePaneStatusLine` appends a `⎇ branch` segment when `gitRepositoryStatus` is non-nil; detached HEAD falls back to a 7-char SHA via `GitRepositoryStatus.branchDisplayText`.
 
-`reload()` triggers `refreshGitStatus()` in parallel with the directory load, so badges appear as soon as both reads complete. The `DirectoryWatcher` already routes external changes through `reload()`, so badges update on local volumes when the working copy changes; network volumes still rely on the manual `⌘R` path described in §8.4.
+`reload()` triggers `refreshGitStatus()` in parallel with the directory load, so badges appear as soon as both reads complete. The `DirectoryWatcher` already routes external changes through `reload()`, so badges update for eligible local repositories when the working copy changes.
 
 ### 8.9 Base Design Tokens
 

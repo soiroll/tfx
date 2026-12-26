@@ -188,11 +188,11 @@ Network fault isolation is a remaining P1 limitation. A blocked filesystem opera
 ### 1.18 Git Status Indicators
 
 - `tfx/Git/GitStatus.swift` defines `GitFileStatus` cases (modified, added, deleted, renamed, untracked, conflicted, ignored) with single-character badges and color hints chosen to read against the dark file pane.
-- `tfx/Git/GitStatusReader.swift` resolves the working-tree root with `git rev-parse --show-toplevel` and reads `git status --porcelain=v2 -b -z --untracked-files=normal --ignored=no` off the main thread. `LC_ALL=C` and `GIT_OPTIONAL_LOCKS=0` keep output stable and avoid touching `.git/index.lock`.
-- `FileBrowserModel.gitRepositoryStatus` is `@Published` after a fetch lands. A per-directory work-tree-root cache (`gitRootCache`) walks up ancestors so navigating inside a single repository costs zero `rev-parse` calls after the first probe.
+- `GitRepositoryIdentity` discovers and validates repository metadata without starting Git. `GitStatusReader` reads porcelain v2 status off the main thread only after explicit trust and execution-policy checks.
+- `FileBrowserModel.gitRepositoryStatus` is `@Published` after a fetch lands. Cancellation and repository revalidation guard stale results.
 - The file list has a `.gitStatus` column that shows the per-file badge in its status color. Column width is tightened to 10pt — enough for a single monospaced character without clipping.
 - `FilePaneStatusLine` gains a `⎇ branch` segment when the current directory is inside a Git working copy. Detached HEAD falls back to a short SHA.
-- `reload()` triggers Git status refresh in parallel with the directory load, so badges appear as soon as both complete. The `DirectoryWatcher` already routes external changes through `reload()`, so badges update automatically on local volumes; network volumes still rely on manual `⌘R`.
+- `reload()` triggers Git status refresh in parallel with the directory load, so badges appear as soon as both complete. The `DirectoryWatcher` already routes external changes through `reload()`, so badges update automatically for eligible local repositories.
 
 ## 2. Upcoming Work
 

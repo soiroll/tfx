@@ -186,3 +186,53 @@ H5/H6/M5、M3、分散通知の置換、設定ファイルとディレクトリ�
 - 兄弟項目の保持は一時ディレクトリを使ってコピー・検証・原本削除の経路を試験した。実際の外部ボリューム間の移動は未検証。
 - `python3 tools/verify_xterm_assets.py` は成功した。
 - Release 署名では最初の実物検証で `get-task-allow` の付与を検出した。`714f689` の修正後、`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer TFX_DERIVED_DATA_PATH=/tmp/tfx-security-audit-release bash scripts/build_release_app.sh` は成功した。`codesign --verify --deep --strict` が成功し、署名は ad-hoc、Hardened Runtime 有効（`flags=0x10002(adhoc,runtime)`）、entitlements は付与されていないことを確認した。App Sandbox は既存の設計どおり無効。
+
+## Git 自動ステータスの信頼境界更新（2026-12-26）
+
+### 決定ログ
+
+- Git の自動取得を明示承認制にする。承認はプロセス内セッションまたは永続のどちらかを選べる。永続キーは `trustedGitRepositories.v3` とし、旧版の承認は引き継がない。正規化したリポジトリとメタデータの指紋が変わると承認を解除する。
+- 対象は、ユーザー所有の通常のローカルリポジトリで、内蔵ストレージ上に実体の `.git` ディレクトリを持つものに限る。リンクされたワークツリー、外部 Git メタデータ、外部参照（`ext::` を含む）、ハードリンクされた Git メタデータまたはオブジェクト、入れ子の Git マーカー、入れ子のマウントは拒否する。通常のワークツリー symlink はたどらない。`git clone --local` が作るハードリンクにより、その出力が未対応となる場合がある。
+- リポジトリと祖先ディレクトリの所有者・ACL 条件を検証する。メタデータ探索は最大10万項目、深さ64階層、2秒で打ち切る。
+- 自動ステータスは許可リストにあるリポジトリ設定だけを扱う。設定 include、filter、helper を拒否し、すべての Git protocol と lazy fetching を無効にする。グローバル設定・システム設定を読まず、固定環境を与える。
+- tfx が起動するのは Apple のコード署名と SHA-256 を検証した固定 Git 実行ファイルのみ。候補は保護された固定 CLT と標準 Xcode ツールチェーンのパスに限り、`/usr/bin/git` shim は使わない。署名検証の前後と spawn 直前に SHA-256 を照合し、有効な Apple 署名を持つ更新は新しい digest として受け入れる。ある候補が不適格でも別の固定候補が全検査を通過すれば使えるが、未検証 executable にはフォールバックしない。
+- 信頼承認の適用先はファイル一覧の自動ステータスだけ。内蔵端末やユーザーが実行する Git コマンドの挙動・表示条件は変えない。Git によるステータス取得は OS の隔離機構なしで現在のユーザー権限を使う。
+
+### 境界と API 契約
+
+| モジュール | 責任・契約 |
+| --- | --- |
+| `tfx/Git/GitRepositoryTrust.swift` — `GitRepositoryIdentity` | Git を起動せずにファイルシステムから候補を識別し、承認対象の canonical work tree、実 `.git` directory、設定指紋を表す。対象条件・ACL・所有者・ハードリンク・外部参照を検査し、無効または不完全なメタデータは承認可能にしない。 |
+| `tfx/Git/GitRepositoryMetadataPolicy.swift` | 祖先、`.git`、worktree ディレクトリの ownership / mode / ACL / mount を検証する。`.git` と worktree scan に共有の 100,000 entry / 64 depth / 2 秒予算を適用し、nested marker や nested mount、外部参照、ハードリンク等を拒否する。 |
+| `tfx/Git/GitRepositoryConfigPolicy.swift` | `.git/config` を Git として評価させず、キー・値の明示許可リストで構文を検証する。未知キー、include、filter、helper、重複、continuation、制御文字等は拒否する。 |
+| `tfx/Git/GitRepositoryTrust.swift` — `GitRepositoryTrustStore` | セッション承認をメモリに、永続承認を `trustedGitRepositories.v3` に保持する。承認、プロセス起動直前の再検証、変更時の失効、個別・全件の取り消しを行う。 |
+| `tfx/Git/VerifiedGitExecutable.swift` — `VerifiedGitExecutable` | 固定 CLT / 標準 Xcode パスから Apple 署名済み Git を選ぶ。全 path components を root-owned・非 writable とし、SHA-256、署名、直前の file snapshot を検証する。 |
+| `tfx/Git/GitStatusProcess.swift` — `GitStatusProcess` | Git を独立 process group で spawn し、pipe/output deadline を管理する。完了時も group cleanup を行い、leader PID の再利用を避ける。group escape は止められる保証がない。 |
+| `tfx/Git/GitStatusReader.swift` — `GitStatusReader` | 承認済みスナップショットに対してのみ固定 Git 実行ファイルを起動し、固定環境で status を読む。署名・SHA-256、設定許可リスト、出力上限、期限、キャンセルのいずれかに失敗した結果は破棄する。 |
+| `tfx/FileBrowser/FileBrowserModel+GitStatus.swift` — `FileBrowserModel` | 現在のフォルダに対する自動ステータスの更新、キャンセル、信頼ダイアログ、ローカライズ済みエラーをつなぐ。Git リポジトリとしてのユーザーコマンド判定は、自動ステータスが対応可能かどうかと分離する。 |
+| `tfx/Localizable.xcstrings` と設定ガイド | 対象条件、信頼確認、メタデータ変更、未対応リポジトリ、残存制約を英語・日本語で説明する。 |
+
+### 非機能要件と残存制約
+
+- 取得・検査・実行はファイル一覧の操作を長時間ブロックしない。キャンセル、タイムアウト、出力上限超過、メタデータ変更、署名・ハッシュ不一致では部分的なステータスを発行しない。
+- プロセスグループを対象にキャンセルするが、起動とキャンセルの競合、およびグループから離脱した子孫プロセスは停止できない場合がある。同一ユーザー権限の並行プロセスとの TOCTOU も完全には排除できない。OS sandbox、別ユーザー、VM による隔離は提供しない。
+- `git clone --local` を含む一般的な Git 操作が作る構造でも、許可条件を満たさなければ自動ステータスは利用できない。安全性条件より互換性を優先して自動実行を許可しない。
+
+### 受け入れテスト案
+
+- 通常のユーザー所有・内蔵ストレージの `.git` ディレクトリを受け入れ、外付けボリューム、`.git` ファイル、リンクされた worktree、外部 Git directory / common directory / `ext::` 参照を拒否する。
+- 不正な所有者・ACL のリポジトリまたは祖先、ハードリンクされた metadata/object、nested `.git`、nested mount を拒否する。symlink 配下の nested marker を走査しないことを確認する。
+- 探索が 100,000 項目、64 階層、2秒の各上限を超えたときに拒否し、長いブロックや不完全な承認を残さない。
+- 許可済み設定を読む一方で include、filter、helper、remote/protocol、lazy-fetch 設定を拒否または無効化し、固定環境と `/usr/bin/git` を実行しないことを検証する。
+- 固定 Git バイナリの Apple 署名と SHA-256 が正しいときのみ status を実行する。署名なし、Team ID / 署名不正、ハッシュ不一致、ファイル差し替え時は未検証バイナリを起動せず status を破棄する。有効な固定 Xcode 候補がある場合に限り、その候補の独立検証後に起動できる。
+- セッション承認がアプリ終了で消え、永続承認が再起動後も有効、fingerprint 変更で両方失効、v1/v2 承認は移行されないことを確認する。ダイアログ中の変更で承認が保存されないことも確認する。
+- status 実行時のキャンセル、プロセスグループ終了、タイムアウト、巨大出力、遅延する pipe writer を確認し、結果を表示しないことを検証する。group escape の停止保証がない点は明示した制約として扱う。
+- linked worktree など自動 status 未対応のリポジトリでも、ユーザーコマンドの `requireGit` 判定が従来どおり動作し、端末コマンドの起動条件が変わらないことを確認する。
+
+### 検証状態
+
+- B の明示承認と実行制限を採用した。XPC・App Sandbox による隔離と OS による子プロセスの生成禁止は今回は対象外。対象範囲、承認期間、互換性制限、署名済み更新の扱いについて未決事項はない。
+- 実装コミット `1a685bc` を macOS 27.3 (26C62)、arm64、Xcode 27.3 (27C47)、Apple Git 2.54.0 で検証した。`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test -project tfx.xcodeproj -scheme tfx -destination 'platform=macOS' -derivedDataPath /tmp/tfx-git-hardening-derived -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO` は成功し、29スイート・289テストが成功した。
+- 初回と2回目は並列実行時にディレクトリ一覧取得やキャンセルの期限に関するテストが失敗した。Git 関連テストを MainActor から分離してスイート内を直列化し、全件を直列実行して確認した。
+- 通常リポジトリの実際の Git status、許可リスト、旧承認失効、外部 gitfile・入れ子マーカー、リンクや ACL の拒否、出力上限、キャンセルとプロセスグループ終了の回帰テストが成功した。`codesign --verify --strict --all-architectures -R='anchor apple and identifier "com.apple.git"' /Library/Developer/CommandLineTools/usr/bin/git` も通常の macOS 実行環境で成功した。実際の status テストはアプリ内の署名・SHA-256 検証を経由した。
+- 実際の外付けボリューム・別マウント・Git 更新またはバイナリ差し替えを伴う試験、別ユーザーからの変更競合、グループ離脱後の停止、GUI の手動操作は未検証。OS 隔離を使用しないため、承認済みリポジトリと Git 自体の脆弱性に関する残余リスクがある。

@@ -28,7 +28,7 @@ another editor are picked up when returning to tfx.
 
 - `state.plist` contains saved UI state, including pane visibility and widths, window frame, tabs, recent folders, pins, sidebar section state, editor selection, preview mode, and diagnostic settings. When absent, the app imports the supported legacy UI keys from macOS preferences. Existing state takes precedence. The legacy preferences are retained. The lock file coordinates writes by multiple instances. Unsupported keys are ignored and omitted on the next changed write. If persistence fails, the app logs the error and keeps current changes in memory, retrying on subsequent writes. An existing corrupt file is preserved.
 - `.tfx-preview-cache-*` directories contain temporary ZIP preview materializations, with a per-process limit of 64 entries and 256 MiB. Each process uses private directories and removes its cache on normal exit. After a crash or forced quit, close all tfx instances before manually removing leftover preview cache directories.
-- Git trust and user-command execution approvals stay in the macOS user preferences domain, separate from `Application Support/tfx`. Persistent Git trust is stored under `trustedGitRepositories.v2`; persistent command approvals use `approvedUserCommands.v1`. They are normally in `~/Library/Preferences/org.spumoni.tfx.plist` and are not copied when migrating the former app-adjacent files. Memory-only approvals and caches disappear when the process exits. Memory-only caches and non-persistent WebKit views require no portable files. The local forwarding socket uses `/tmp` because Unix socket paths have a length limit. File-copy and archive-extraction staging stays on the destination filesystem for safe publication. macOS and external processes may also create their own data outside the app folder.
+- Git trust and user-command execution approvals stay in the macOS user preferences domain, separate from `Application Support/tfx`. Persistent Git trust is stored under `trustedGitRepositories.v3`; persistent command approvals use `approvedUserCommands.v1`. Earlier Git trust versions are not carried forward. These values are normally in `~/Library/Preferences/org.spumoni.tfx.plist` and are not copied when migrating the former app-adjacent files. Memory-only approvals and caches disappear when the process exits. Memory-only caches and non-persistent WebKit views require no portable files. The local forwarding socket uses `/tmp` because Unix socket paths have a length limit. File-copy and archive-extraction staging stays on the destination filesystem for safe publication. macOS and external processes may also create their own data outside the app folder.
 - Keep the Application Support directory writable and controlled by your user account. A read-only location prevents saving UI state or creating ZIP preview files. State can contain sensitive paths, so consider where you copy or sync the folder. Absolute paths may refer to missing files on another machine. Concurrent instances run by the same user also share its saved state, with the last save of a given key taking precedence.
 
 Quit tfx before transferring the folder or changing `state.plist` manually. Copy `config.toml`, scripts, and `state.plist` to transfer your settings. Temporary preview directories and the coordination lock file can be omitted from a backup made while all instances are stopped.
@@ -248,19 +248,65 @@ tokens keep the built-in tfx base color.
 
 #### Git Status
 
-Automatic Git status is disabled until you trust the repository using the
-file-pane status line or context menu. Choose **Trust for This Launch** for
-the current tfx process, or **Trust Across Launches** to save approval in macOS
-user preferences, independently of the repository and `config.toml`.
-Persistent approvals use the `trustedGitRepositories.v2` key in the app's
-standard preferences domain (`org.spumoni.tfx`), stored at
-`~/Library/Preferences/org.spumoni.tfx.plist`.
-Both options apply to the canonical work tree and its Git metadata fingerprint.
-Changes to that fingerprint require fresh approval. Revoke trust from the status line or context menu, or revoke all repositories
-from the app menu. Approvals saved by earlier versions require fresh approval.
-Automatic status uses local Git
-configuration without includes, skips global/system configuration and skips
-submodule status checks. User-invoked Git commands continue to use Git normally.
+Automatic Git status is disabled until you approve the repository from the
+file-pane status line or context menu. It supports only an ordinary repository
+owned by the current user on fixed internal storage, with a real `.git`
+directory. Linked worktrees, external Git metadata paths, nested repositories,
+and nested mounts are rejected.
+Only approve a repository you created or whose contents and local metadata
+you genuinely trust. The repository and its ancestor directories must pass
+ownership, mode, ACL, and mount checks. Hard-linked Git metadata or objects are unsupported,
+so repositories made with `git clone --local` may be rejected. Metadata
+discovery shares one budget across the `.git` directory and worktree scan:
+100,000 entries, 64 directory levels, or two seconds. Files are not opened by
+the worktree scan, and symlinks are skipped. External references, including
+`ext::` URLs, are rejected.
+
+Before every status run, tfx verifies the code signature and SHA-256 of its
+Apple Git executable. The only candidates are
+`/Library/Developer/CommandLineTools/usr/bin/git` and
+`/Applications/Xcode.app/Contents/Developer/usr/bin/git`. All path components
+must be root-owned and protected from non-root writes. tfx checks the hash
+before and after signature
+verification and again immediately before launch. A valid Apple-signed update
+can be accepted with its new digest. The `/usr/bin/git` shim and any unverified
+executable are never run; the fixed Xcode candidate is considered only when it
+passes the same checks. Status accepts only an explicit allowlist of repository
+configuration. Includes, filters, and helpers are rejected; Git protocols and
+lazy fetching are disabled. A fixed environment is used, and global and
+system Git configuration are not loaded.
+
+The local `.git/config` parser accepts only `core.repositoryformatversion = 0`,
+`core.bare = false`, the boolean keys `core.filemode`, `core.logallrefupdates`,
+`core.ignorecase`, `core.precomposeunicode`, and `core.symlinks`; `remote.<name>.url`
+and a valid `remote.<name>.fetch` refspec; and `branch.<name>.remote` / `branch.<name>.merge`
+with valid local ref names. Remote URLs are metadata only: status never contacts
+a remote. Every other key or section, duplicate key, include, continuation,
+escape, or control character makes the repository ineligible.
+
+Choose **Trust for This Launch** to approve in the current tfx process, or
+**Trust Across Launches** to store approval in macOS user preferences,
+independently of the repository and `config.toml`. Persistent approvals use
+the `trustedGitRepositories.v3` key in the app's standard preferences domain
+(`org.spumoni.tfx`), normally at
+`~/Library/Preferences/org.spumoni.tfx.plist`. Either approval is bound to the
+canonical work tree and its Git metadata fingerprint. A fingerprint change
+clears approval and requires a new review. Earlier approval versions are not
+carried forward. Revoke trust from the status line or context menu, or revoke
+all repositories from the app menu.
+
+Git runs with the user's normal macOS permissions and no OS isolation.
+Cancellation targets the process group, but a process can race with
+cancellation or a descendant can escape the group. This approval controls
+automatic file-list status only; terminal use and user-run Git commands are
+unchanged. If neither fixed candidate passes verification, automatic status
+is skipped. A binary whose snapshot changes before launch is rejected.
+
+Unsupported repositories show a localized error when approval is requested.
+This includes linked worktrees, external Git metadata, unreadable metadata,
+and configuration outside the allowlist. If the metadata changes while the
+approval dialog is open, approval is not saved and tfx asks you to review it
+again.
 
 | Key | Description |
 | --- | --- |

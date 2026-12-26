@@ -48,7 +48,7 @@ English | [日本語](README.ja.md)
 - Copy, Cut, Paste, Finder pasteboard interoperability, and same-name conflict handling
 - Finder aliases and directory symlinks are resolved for navigation
 - Search, hidden-file toggle, and sorting
-- Git status requires explicit, revocable trust for each repository; configuration changes invalidate approval
+- Automatic Git status requires explicit, revocable trust for an ordinary user-owned local repository on internal storage; unsupported Git metadata is rejected
 - User-defined commands require approval before execution
 - Multi-selection with Command-click
 - Range selection with Shift + arrow keys, Shift-click, and mouse drag
