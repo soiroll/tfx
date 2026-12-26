@@ -73,7 +73,7 @@ size = 13
 # "single" は 1 ペイン 1 タブで起動します。
 # "split" は左右 2 ペインで起動します。rightFolder / rightFolders を省略すると、
 # 前回の右ペインタブを再利用します。
-# "restore" は前回のスプリット状態とペインタブを復元します。
+# "restore" は前回の1 / 2 / 4ペインの配置とペインタブを復元します。
 layout = "single"
 # rightFolder = "~/Downloads"
 # rightFolders = ["~/Downloads", "~/Documents"]
@@ -83,6 +83,7 @@ reload = "cmd+r"
 openTerminal = "cmd+shift+t"
 togglePreview = "cmd+p"
 toggleSplit = "cmd+backslash"
+toggleHorizontalSplit = "cmd+shift+backslash"
 swapPanes = "cmd+shift+x"
 focusSearch = "cmd+f"
 toggleHidden = "cmd+shift+."
@@ -290,7 +291,7 @@ layout = "single"
 | --- | --- |
 | `"single"` | 常に 1 ペイン 1 タブで起動します。デフォルトです。 |
 | `"split"` | 常にスプリット表示で起動します。左は 1 タブで開始し、右は `rightFolders` / `rightFolder` があればそのフォルダをタブで開き、なければ前回の右ペインタブを使います。 |
-| `"restore"` | 前回のシングル / スプリット状態と保存済みペインタブを復元します。 |
+| `"restore"` | 前回の1ペイン / 左右分割 / 上下分割 / 4ペインの配置と保存済みペインタブを復元します。 |
 
 `rightFolders` は任意で、`layout = "split"` のときだけ使われます。有効な各フォルダを右ペインのタブとして開き、先頭のフォルダをアクティブにします。
 
@@ -348,12 +349,15 @@ copyPath = "cmd+option+c"
 
 対応しているアクションキー:
 
+`toggleSplit` は左右分割、`toggleHorizontalSplit` は上下分割を切り替えます。設定は独立しているため、両方を有効にすると4ペインで表示します。4ペイン表示中に一方の分割を解除すると、非表示になる2ペインのタブは破棄されます。その分割を再度有効にすると、表示中ペインのフォルダから作り直します。4ペイン表示中は、各ペインの最後のタブを閉じられません。
+
 | キー | デフォルト | 動作 |
 | --- | --- | --- |
 | `reload` | `cmd+r` | アクティブなファイルペインを再読み込みします。 |
 | `openTerminal` | `cmd+shift+t` | アクティブフォルダで設定済みターミナルアプリを開きます。 |
 | `togglePreview` | `cmd+p` | プレビューペインの表示 / 非表示を切り替えます。 |
-| `toggleSplit` | `cmd+backslash` | スプリット表示の表示 / 非表示を切り替えます。 |
+| `toggleSplit` | `cmd+backslash` | 左右分割の表示 / 非表示を切り替えます。 |
+| `toggleHorizontalSplit` | `cmd+shift+backslash` | 上下分割の表示 / 非表示を切り替えます。 |
 | `swapPanes` | `cmd+shift+x` | 左右ペインを入れ替えます。 |
 | `focusSearch` | `cmd+f` | 検索フィールドにフォーカスします。 |
 | `toggleHidden` | `cmd+shift+.` | 隠しファイルの表示 / 非表示を切り替えます。 |

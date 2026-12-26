@@ -20,9 +20,10 @@ English | [日本語](README.ja.md)
 - Home, Documents, and Downloads are pinned by default on first launch
 - Drag reordering for pinned folders
 - Toggleable folder tree (toolbar, View menu, or `cmd+option+f`)
-- Single-pane and equal-width split-pane modes
+- Single-pane, side-by-side, stacked, and four-pane layouts
 - Per-pane folder tabs
-- Drag and drop between left and right file panes
+- Disabling either split direction discards the panes that become hidden; enabling it again creates panes from the visible folder
+- Drag and drop between file panes
 - Option-drag copies files; normal drag moves files
 - Visual highlighting for the active view
 - `..` row for parent-folder navigation
@@ -178,7 +179,8 @@ The sync button moves the active file pane, while `open -a tfx .` and `tfx` alwa
 - `Command + R`: Reload
 - `Command + T`: Open a terminal app here
 - `Command + P`: Toggle preview pane
-- `Command + \`: Toggle split view
+- `Command + \`: Toggle side-by-side panes
+- `Command + Shift + \`: Toggle stacked panes
 - `Command + Shift + X`: Swap left and right panes (split view only)
 - `Command + Shift + .`: Toggle hidden files
 - `Command + Shift + T`: New tab

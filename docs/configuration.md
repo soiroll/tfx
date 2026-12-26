@@ -83,7 +83,7 @@ size = 13
 # "single" starts with one pane and one tab.
 # "split" starts with two panes. If rightFolder / rightFolders is omitted, the
 # previous right-pane tabs are reused.
-# "restore" reuses the previous split state and pane tabs.
+# "restore" reuses the previous single-, two-, or four-pane layout and pane tabs.
 layout = "single"
 # rightFolder = "~/Downloads"
 # rightFolders = ["~/Downloads", "~/Documents"]
@@ -93,6 +93,7 @@ reload = "cmd+r"
 openTerminal = "cmd+shift+t"
 togglePreview = "cmd+p"
 toggleSplit = "cmd+backslash"
+toggleHorizontalSplit = "cmd+shift+backslash"
 swapPanes = "cmd+shift+x"
 focusSearch = "cmd+f"
 toggleHidden = "cmd+shift+."
@@ -315,7 +316,7 @@ layout = "single"
 | --- | --- |
 | `"single"` | Always starts with one file pane and one tab. This is the default. |
 | `"split"` | Always starts in split view. The left pane starts with one tab; the right pane opens `rightFolders` / `rightFolder` when set, otherwise it reuses the previous right-pane tabs. |
-| `"restore"` | Restores the previous split/single state and saved pane tabs. |
+| `"restore"` | Restores the previous single-, side-by-side, stacked, or four-pane layout and saved pane tabs. |
 
 `rightFolders` is optional and only affects `layout = "split"`. It opens each
 valid folder as a right-pane tab, with the first item active:
@@ -377,12 +378,15 @@ Supported key tokens:
 
 Supported action keys:
 
+`toggleSplit` controls the left/right split, and `toggleHorizontalSplit` controls the top/bottom split. The two settings are independent, so enabling both displays four panes. When one split is disabled while four panes are visible, the tabs in the two panes that become hidden are discarded; enabling that split again creates those panes from the folder in a visible pane. The final tab in a pane stays open while all four panes are visible.
+
 | Key | Default | Action |
 | --- | --- | --- |
 | `reload` | `cmd+r` | Reload the active file pane. |
 | `openTerminal` | `cmd+shift+t` | Open the configured terminal app at the active folder. |
 | `togglePreview` | `cmd+p` | Show or hide the preview pane. |
-| `toggleSplit` | `cmd+backslash` | Show or hide split view. |
+| `toggleSplit` | `cmd+backslash` | Toggle the side-by-side (left/right) split. |
+| `toggleHorizontalSplit` | `cmd+shift+backslash` | Toggle the stacked (top/bottom) split. |
 | `swapPanes` | `cmd+shift+x` | Swap the left and right panes. |
 | `focusSearch` | `cmd+f` | Focus the search field. |
 | `toggleHidden` | `cmd+shift+.` | Show or hide hidden files. |
