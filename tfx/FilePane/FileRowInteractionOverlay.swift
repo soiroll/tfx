@@ -59,10 +59,11 @@ final class FileRowInteractionView: NSView, NSDraggingSource {
         let dragItems = model.dragItemsForFileRow(item)
         guard !dragItems.isEmpty else { return }
 
+        let dragStart = convert(mouseDownEvent.locationInWindow, from: nil)
         let draggingItems = dragItems.map { dragItem in
             let item = NSDraggingItem(pasteboardWriter: dragItem.url as NSURL)
             item.setDraggingFrame(
-                NSRect(x: bounds.midX - 16, y: bounds.midY - 16, width: 32, height: 32),
+                NSRect(x: dragStart.x - 16, y: dragStart.y - 16, width: 32, height: 32),
                 contents: FileIconCache.shared.icon(for: dragItem.url, cacheKey: dragItem.iconCacheKey, size: 32)
             )
             return item
@@ -99,32 +100,6 @@ final class FileRowInteractionView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         [.copy, .move]
-    }
-
-    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
-        // SwiftUI `.onDrop` destinations never update the
-        // dragging-item frames, so when the drop completes
-        // AppKit's success animation slides each image to the
-        // last frame WE set — which by default is the source
-        // row's position in source view coordinates. That looks
-        // exactly like a snap-back even though `operation` came
-        // back as `.move`. Continuously rewriting each
-        // dragging-item frame to the current cursor's screen
-        // position means the eventual "animate to stored frame"
-        // step is from cursor-to-cursor — i.e. invisible.
-        session.enumerateDraggingItems(
-            options: [],
-            for: nil,
-            classes: [NSURL.self],
-            searchOptions: [:]
-        ) { draggingItem, _, _ in
-            draggingItem.draggingFrame = NSRect(
-                x: screenPoint.x - 16,
-                y: screenPoint.y - 16,
-                width: 32,
-                height: 32
-            )
-        }
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {

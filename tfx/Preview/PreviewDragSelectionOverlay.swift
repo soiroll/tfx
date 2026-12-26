@@ -65,10 +65,11 @@ final class PreviewDragSelectionView: NSView, NSDraggingSource {
             dragURLs = [key]
         }
 
+        let dragStart = convert(mouseDownEvent.locationInWindow, from: nil)
         let draggingItems = dragURLs.map { dragURL in
             let item = NSDraggingItem(pasteboardWriter: dragURL as NSURL)
             item.setDraggingFrame(
-                NSRect(x: bounds.midX - 16, y: bounds.midY - 16, width: 32, height: 32),
+                NSRect(x: dragStart.x - 16, y: dragStart.y - 16, width: 32, height: 32),
                 contents: FileIconCache.shared.icon(for: dragURL, cacheKey: nil, size: 32)
             )
             return item
