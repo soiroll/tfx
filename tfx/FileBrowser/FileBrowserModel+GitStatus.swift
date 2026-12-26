@@ -106,10 +106,16 @@ extension FileBrowserModel {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Trust Git repository?")
-        alert.informativeText = String(localized: "Automatic Git status reads may execute programs configured by this repository. Only approve a repository you trust.\n\nWork tree: \(repository.root.path)\nGit directory: \(gitDirectory.path)")
+        alert.messageText = String(localized: "Enable Automatic Git Status?")
+        alert.informativeText = [
+            String(localized: "Only approve a repository you created or whose contents and local metadata you genuinely trust."),
+            String(localized: "Automatic Git status supports ordinary, user-owned repositories on fixed internal storage with a real .git directory. Linked worktrees, external Git metadata, nested repositories, and nested mounts are rejected."),
+            String(localized: "tfx checks Apple signatures and SHA-256 for Git from fixed, protected CLT or Xcode paths before launch. It never runs the /usr/bin/git shim or an unverified executable. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled."),
+            String(localized: "Git runs without OS isolation. Process-group cancellation can race or miss descendants that escape the group. This approval affects automatic file-list status only; terminal and user-run Git commands are unchanged."),
+            "\(String(localized: "Work tree:")) \(repository.root.path)\n\(String(localized: "Git directory:")) \(gitDirectory.path)"
+        ].joined(separator: "\n\n")
         if commonDirectory != gitDirectory {
-            alert.informativeText += String(localized: "\nCommon Git directory: \(commonDirectory.path)")
+            alert.informativeText += "\n\(String(localized: "Common Git directory:")) \(commonDirectory.path)"
         }
         alert.informativeText += "\n\n" + String(localized: "Both approval options expire if Git metadata changes or you revoke trust.")
         alert.addButton(withTitle: String(localized: "Cancel"))
@@ -137,7 +143,10 @@ extension FileBrowserModel {
     }
 
     var isCurrentDirectoryGitRepository: Bool {
-        gitDiscoveryDirectory == currentDirectory.standardizedFileURL && gitRepositoryIdentity?.gitDirectory != nil
+        // User-command visibility is independent of automatic status support.
+        // A linked worktree may be a valid Git repository for user-invoked
+        // commands even though automatic status rejects its external metadata.
+        gitDiscoveryDirectory == currentDirectory.standardizedFileURL && gitRepositoryIdentity != nil
     }
 }
 
@@ -148,9 +157,9 @@ private enum GitTrustError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedMetadata:
-            return String(localized: "Git metadata could not be verified. Automatic status requires readable local configuration without includes.")
+            return String(localized: "Automatic Git status is unavailable for this repository. It requires a user-owned local repository on fixed internal storage with a real .git directory, acceptable ownership and ACLs on its path, no linked objects, external Git metadata, nested repositories, or nested mounts, and readable allowlisted configuration.")
         case .metadataChanged:
-            return String(localized: "Git repository metadata changed during approval. Review the repository and try again.")
+            return String(localized: "Git repository metadata changed during approval. Trust was not saved. Review the repository and try again.")
         }
     }
 }

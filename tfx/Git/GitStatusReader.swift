@@ -6,7 +6,7 @@ import Darwin
 /// pattern used by `DirectoryLoadCancellation`: callers flip
 /// `isCancelled` to signal that the in-flight result should be
 /// discarded; the worker checks it before publishing.
-final class GitStatusCancellation: @unchecked Sendable {
+nonisolated final class GitStatusCancellation: @unchecked Sendable {
     private let _cancelled = NSLock()
     nonisolated(unsafe) private var _isCancelled = false
 
@@ -56,7 +56,7 @@ enum GitStatusReader {
         guard let repository = GitRepositoryIdentity.discover(near: directory),
               repository.root.path == root.standardizedFileURL.resolvingSymlinksInPath().path,
               trustStore.isTrusted(repository) else { return nil }
-        var arguments = ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal", "--ignored=no", "--ignore-submodules=all"]
+        var arguments = ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal", "--ignored=no", "--ignore-submodules=all", "--no-ahead-behind"]
         let canonicalScope = directory.standardizedFileURL.resolvingSymlinksInPath()
         if canonicalScope.path != repository.root.path {
             arguments += ["--", canonicalScope.path]
@@ -222,74 +222,62 @@ enum GitStatusReader {
         cancellation: GitStatusCancellation?, trustStore: GitRepositoryTrustStore
     ) -> Data? {
         guard let gitDirectory = repository.gitDirectory,
-              let commonDirectory = repository.commonDirectory else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        // Browsing should not launch a configured filesystem monitor or hooks.
-        // Other repository settings (including filters) still require trust.
-        process.arguments = [
+              let commonDirectory = repository.commonDirectory,
+              let executable = VerifiedGitExecutable.locate(),
+              cancellation?.isCancelled != true else { return nil }
+
+        let command = [
+            "--no-pager", "--no-optional-locks", "--no-replace-objects",
             "--git-dir=\(gitDirectory.path)",
             "--work-tree=\(repository.root.path)",
             "-c", "core.fsmonitor=false",
             "-c", "core.hooksPath=/dev/null",
-            "-c", "submodule.recurse=false"
+            "-c", "core.attributesFile=/dev/null",
+            "-c", "core.splitIndex=false",
+            "-c", "core.untrackedCache=false",
+            "-c", "core.excludesFile=/dev/null",
+            "-c", "submodule.recurse=false",
+            "-c", "protocol.allow=never",
+            "-c", "credential.helper=",
+            "-c", "core.sshCommand=/dev/null",
+            "-c", "core.gitProxy=/dev/null"
         ] + arguments
-        process.currentDirectoryURL = repository.root
 
-        // Inherit a minimal, deterministic environment. Avoid pulling
-        // in the user's full env (locale, GIT_*, etc.) so output stays
-        // parseable. PATH is still useful for `git`'s own helper
-        // binaries.
-        var env = ProcessInfo.processInfo.environment.filter { key, _ in
-            key == "PATH" || key == "HOME" || key.hasPrefix("XPC_")
-        }
-        env["GIT_COMMON_DIR"] = commonDirectory.path
-        env["GIT_CONFIG_NOSYSTEM"] = "1"
-        env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-        env["GIT_LITERAL_PATHSPECS"] = "1"
-        env["GIT_TERMINAL_PROMPT"] = "0"
-        env["LC_ALL"] = "C"
-        env["GIT_OPTIONAL_LOCKS"] = "0"  // avoid touching .git/index.lock
-        process.environment = env
-
-        let stdoutPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        // Build the environment from scratch. Git and its normal helpers have
+        // no access to inherited search paths, credentials or user settings.
+        let environment = [
+            "PATH": "/dev/null",
+            "HOME": "/dev/null",
+            "XDG_CONFIG_HOME": "/dev/null",
+            "GIT_EXEC_PATH": "/dev/null",
+            "GIT_COMMON_DIR": commonDirectory.path,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_PROTOCOL_FROM_USER": "0",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_LITERAL_PATHSPECS": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "LC_ALL": "C"
+        ]
 
         do {
-            guard cancellation?.isCancelled != true,
-                  try trustStore.launch(process, for: repository) else { return nil }
+            let deadline = DispatchTime.now() + .seconds(30)
+            guard let process = try trustStore.launch(for: repository, {
+                guard executable.isUnchanged(), cancellation?.isCancelled != true,
+                      DispatchTime.now() < deadline else {
+                    throw POSIXError(.EPERM)
+                }
+                return try GitStatusProcess.start(executable: executable.url, arguments: command,
+                                                  environment: environment, directory: repository.root)
+            }) else { return nil }
+            return process.readOutput(deadline: deadline, cancellation: cancellation)
         } catch {
             return nil
         }
-
-        // The complete status is discarded on timeout, cancellation or overflow.
-        // A configured helper can inherit stdout and keep the pipe open even
-        // after Git exits, so neither reading nor waiting may block indefinitely.
-        let deadline = DispatchTime.now() + .seconds(30)
-        defer {
-            try? stdoutPipe.fileHandleForReading.close()
-            if process.isRunning {
-                process.terminate()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                    if process.isRunning {
-                        kill(process.processIdentifier, SIGKILL)
-                    }
-                }
-            }
-        }
-        guard let data = readStatusOutput(from: stdoutPipe.fileHandleForReading,
-                                          deadline: deadline, cancellation: cancellation) else { return nil }
-        // EOF alone does not guarantee that Git has exited. Check the same
-        // deadline while waiting for its exit status.
-        while process.isRunning {
-            guard cancellation?.isCancelled != true, DispatchTime.now() < deadline else { return nil }
-            Thread.sleep(forTimeInterval: 0.025)
-        }
-        guard cancellation?.isCancelled != true, DispatchTime.now() < deadline,
-              process.terminationStatus == 0 else { return nil }
-        return data
     }
 
     /// Limit both the raw porcelain stream and its NUL-delimited records before

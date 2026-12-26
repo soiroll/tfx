@@ -113,7 +113,7 @@ struct PortablePreferencesTests {
         defaults.set(["/tmp", "/Users"], forKey: pinsKey)
         defaults.set(tabData, forKey: tabsKey)
         defaults.set(frame, forKey: frameKey)
-        defaults.set(["/repo": "approval"], forKey: "trustedGitRepositories.v2")
+        defaults.set(["/repo": "approval"], forKey: "trustedGitRepositories.v3")
         defaults.set(["command": "approval"], forKey: "approvedUserCommands.v1")
 
         _ = fixture.store()
@@ -128,7 +128,7 @@ struct PortablePreferencesTests {
             PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.fileURL), format: nil) as? [String: Any]
         )
         #expect(Set(objects.keys) == Set([previewKey, widthKey, directoryKey, pinsKey, tabsKey, frameKey]))
-        #expect(defaults.dictionary(forKey: "trustedGitRepositories.v2")?["/repo"] as? String == "approval")
+        #expect(defaults.dictionary(forKey: "trustedGitRepositories.v3")?["/repo"] as? String == "approval")
         #expect(defaults.dictionary(forKey: "approvedUserCommands.v1")?["command"] as? String == "approval")
         let permissions = try FileManager.default.attributesOfItem(atPath: fixture.fileURL.path)[.posixPermissions] as? Int
         #expect(permissions == 0o600)
@@ -163,8 +163,8 @@ struct PortablePreferencesTests {
             legacyDomainName: fixture.suite
         )
         first.set(false, forKey: previewKey)
-        first.set(["/repo": "approval"], forKey: "trustedGitRepositories.v2")
-        #expect(first.object(forKey: "trustedGitRepositories.v2") == nil)
+        first.set(["/repo": "approval"], forKey: "trustedGitRepositories.v3")
+        #expect(first.object(forKey: "trustedGitRepositories.v3") == nil)
         #expect(second.object(forKey: previewKey) == nil)
         #expect(fixture.defaults.object(forKey: previewKey) == nil)
     }

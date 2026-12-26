@@ -302,6 +302,244 @@
         }
       }
     },
+    "Automatic Git status is unavailable for this repository. It requires a user-owned local repository on fixed internal storage with a real .git directory, acceptable ownership and ACLs on its path, no linked objects, external Git metadata, nested repositories, or nested mounts, and readable allowlisted configuration." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Git status is unavailable for this repository. It requires a user-owned local repository on fixed internal storage with a real .git directory, acceptable ownership and ACLs on its path, no linked objects, external Git metadata, nested repositories, or nested mounts, and readable allowlisted configuration."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このリポジトリでは Git ステータスを自動取得できません。内蔵ストレージ上のユーザー所有リポジトリで、実ディレクトリの .git、パス上の適切な所有者と ACL、ハードリンクされたオブジェクト・外部 Git メタデータ・入れ子のリポジトリやマウントがないこと、読み取り可能な許可リスト内の設定が必要です。"
+          }
+        }
+      }
+    },
+    "Automatic Git status supports ordinary, user-owned repositories on fixed internal storage with a real .git directory. Linked worktrees, external Git metadata, nested repositories, and nested mounts are rejected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Git status supports ordinary, user-owned repositories on fixed internal storage with a real .git directory. Linked worktrees, external Git metadata, nested repositories, and nested mounts are rejected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git ステータスの自動取得は、内蔵ストレージ上にある通常のユーザー所有リポジトリで、.git が実ディレクトリの場合に限られます。リンクされたワークツリー、外部 Git メタデータ、入れ子のリポジトリやマウントは使用できません。"
+          }
+        }
+      }
+    },
+    "Common Git directory:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Common Git directory:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共通 Git ディレクトリ:"
+          }
+        }
+      }
+    },
+    "Git repository metadata changed during approval. Trust was not saved. Review the repository and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git repository metadata changed during approval. Trust was not saved. Review the repository and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "承認中に Git リポジトリのメタデータが変更されたため、信頼情報を保存しませんでした。リポジトリを確認して再試行してください。"
+          }
+        }
+      }
+    },
+    "Git runs without OS isolation. Process-group cancellation can race or miss descendants that escape the group. This approval affects automatic file-list status only; terminal and user-run Git commands are unchanged." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git runs without OS isolation. Process-group cancellation can race or miss descendants that escape the group. This approval affects automatic file-list status only; terminal and user-run Git commands are unchanged."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git は OS による隔離なしで実行されます。プロセスグループ単位でキャンセルしますが、競合やグループから離脱した子孫プロセスを停止できない場合があります。この承認が制御するのはファイル一覧の自動ステータスだけで、端末やユーザーが実行する Git コマンドには影響しません。"
+          }
+        }
+      }
+    },
+    "Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "include、filter、helper は拒否され、Git protocol と遅延取得は無効です。"
+          }
+        }
+      }
+    },
+    "Only an explicit Git configuration allowlist is accepted. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only an explicit Git configuration allowlist is accepted. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明示的な Git 設定の許可リストだけを受け入れます。include、filter、helper は拒否され、Git protocol と遅延取得は無効です。"
+          }
+        }
+      }
+    },
+    "Only approve a repository you created or whose contents and local metadata you genuinely trust." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only approve a repository you created or whose contents and local metadata you genuinely trust."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分で作成した、または内容とローカルメタデータを信頼できるリポジトリだけを承認してください。"
+          }
+        }
+      }
+    },
+    "The /usr/bin/git shim is never run and there is no fallback. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The /usr/bin/git shim is never run and there is no fallback. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/usr/bin/git の shim は起動せず、代替実行ファイルへのフォールバックもありません。include、filter、helper は拒否され、Git protocol と遅延取得は無効です。"
+          }
+        }
+      }
+    },
+    "This approval enables automatic file-list status only. Terminal and user-run Git commands are unaffected." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This approval enables automatic file-list status only. Terminal and user-run Git commands are unaffected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この承認が有効にするのはファイル一覧の自動ステータス表示だけです。端末やユーザーが実行する Git コマンドには影響しません。"
+          }
+        }
+      }
+    },
+    "tfx checks Apple signatures and SHA-256 for Git from fixed, protected CLT or Xcode paths before launch. It never runs the /usr/bin/git shim or an unverified executable. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tfx checks Apple signatures and SHA-256 for Git from fixed, protected CLT or Xcode paths before launch. It never runs the /usr/bin/git shim or an unverified executable. Includes, filters, and helpers are rejected; Git protocols and lazy fetching are disabled."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tfx は固定された保護済みの Command Line Tools または Xcode のパスから Git を選び、起動前に Apple 署名と SHA-256 を検証します。/usr/bin/git の shim や未検証の実行ファイルは起動しません。include、filter、helper は拒否され、Git protocol と遅延取得は無効です。"
+          }
+        }
+      }
+    },
+    "Work tree:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work tree:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワークツリー:"
+          }
+        }
+      }
+    },
+    "Git directory:" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git directory:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git ディレクトリ:"
+          }
+        }
+      }
+    },
+    "Enable Automatic Git Status?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Automatic Git Status?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git ステータスの自動取得を有効にしますか？"
+          }
+        }
+      }
+    },
     "Built-in Terminal Pane" : {
       "comment" : "A toggle to show or hide the built-in terminal pane.",
       "isCommentAutoGenerated" : true,
