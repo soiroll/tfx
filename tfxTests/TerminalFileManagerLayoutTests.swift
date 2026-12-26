@@ -8,6 +8,41 @@ import Testing
 @Suite("TerminalFileManagerLayout")
 struct TerminalFileManagerLayoutTests {
     @Test
+    func visiblePaneRowsAndColumnsFollowTheActivePane() {
+        for pane in BrowserPaneID.allCases {
+            let single = BrowserPaneID.visiblePanes(verticalSplit: false, horizontalSplit: false, activePane: pane)
+            let horizontal = BrowserPaneID.visiblePanes(verticalSplit: false, horizontalSplit: true, activePane: pane)
+            let vertical = BrowserPaneID.visiblePanes(verticalSplit: true, horizontalSplit: false, activePane: pane)
+            let four = BrowserPaneID.visiblePanes(verticalSplit: true, horizontalSplit: true, activePane: pane)
+            #expect(single == [pane])
+            #expect(Set(horizontal) == [pane, pane.oppositeRow])
+            #expect(Set(vertical) == [pane, pane.oppositeColumn])
+            #expect(four == BrowserPaneID.allCases)
+            #expect(horizontal == BrowserPaneID.visiblePanes(
+                verticalSplit: false, horizontalSplit: true, activePane: pane.oppositeRow
+            ))
+            #expect(vertical == BrowserPaneID.visiblePanes(
+                verticalSplit: true, horizontalSplit: false, activePane: pane.oppositeColumn
+            ))
+        }
+    }
+
+    @Test
+    func stackedFilePanesIncreaseTheMainHeightMinimum() {
+        let single = TerminalFileManagerLayout.minimumWindowHeight(isTerminalPaneVisible: true)
+        let stacked = TerminalFileManagerLayout.minimumWindowHeight(
+            isTerminalPaneVisible: true, isHorizontalSplitVisible: true
+        )
+        #expect(stacked == single + TerminalFileManagerLayout.minimumMainAreaHeight + TerminalFileManagerLayout.dividerWidth)
+
+        let layout = PaneLayoutResolver.verticalPanes(
+            totalHeight: 650, dividerHeight: 1, isTerminalVisible: true, displayedTerminalHeight: 450,
+            minimumMainHeight: TerminalFileManagerLayout.minimumFileAreaHeight(isHorizontalSplitVisible: true)
+        )
+        #expect(layout.mainHeight >= TerminalFileManagerLayout.minimumMainAreaHeight * 2 + 1)
+    }
+
+    @Test
     func previewWidthUsesCurrentWindowConstraints() {
         let totalWidth: CGFloat = 980.0
         let layout = PaneLayoutResolver.mainPanes(

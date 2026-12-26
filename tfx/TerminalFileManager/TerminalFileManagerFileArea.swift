@@ -9,32 +9,32 @@ struct FileSplitDragStart {
 extension TerminalFileManagerView {
     @ViewBuilder
     var fileArea: some View {
-        if isSplitViewVisible {
-            GeometryReader { geometry in
-                let totalWidth = max(geometry.size.width, 0)
-                let dividerWidth = TerminalFileManagerLayout.dividerWidth
+        GeometryReader { geometry in
+            let width = max(0, geometry.size.width)
+            let height = max(0, geometry.size.height)
+            let dividerWidth = TerminalFileManagerLayout.dividerWidth
+            if isSplitViewVisible {
                 let splitLayout = PaneLayoutResolver.fileSplit(
-                    totalWidth: totalWidth,
+                    totalWidth: width,
                     dividerWidth: dividerWidth,
                     ratio: fileSplitRatio
                 )
-
                 HStack(spacing: 0) {
-                    filePane(.left)
-                        .frame(width: splitLayout.leftWidth, height: geometry.size.height)
+                    fileColumn(visiblePaneIDs.filter { !$0.isRightColumn }, height: height)
+                        .frame(width: splitLayout.leftWidth)
 
                     FileSplitDragHandle(
                         canResize: splitLayout.canResize,
                         onStarted: {
                             fileSplitDragStart = FileSplitDragStart(
-                                availableWidth: max(0, totalWidth - dividerWidth),
+                                availableWidth: max(0, width - dividerWidth),
                                 ratio: splitLayout.effectiveRatio
                             )
                         },
                         onChanged: { translation in
                             updateFileSplitRatio(
                                 translation: translation,
-                                totalWidth: totalWidth,
+                                totalWidth: width,
                                 dividerWidth: dividerWidth
                             )
                         },
@@ -42,23 +42,47 @@ extension TerminalFileManagerView {
                             fileSplitDragStart = nil
                         }
                     )
-                        .frame(width: dividerWidth, height: geometry.size.height)
+                    .frame(width: dividerWidth, height: height)
 
-                    filePane(.right)
-                        .frame(width: splitLayout.rightWidth, height: geometry.size.height)
+                    fileColumn(visiblePaneIDs.filter(\.isRightColumn), height: height)
+                        .frame(width: splitLayout.rightWidth)
                 }
-                .frame(width: totalWidth, height: geometry.size.height)
+                .frame(width: width, height: height)
                 .clipped()
-                .onChange(of: geometry.size.width) { _, width in
+                .onChange(of: width) { _, width in
                     let ratio = PaneLayoutResolver.fileSplitRatioAfterResize(
                         totalWidth: width, dividerWidth: dividerWidth, ratio: fileSplitRatio
                     )
                     if ratio != fileSplitRatio { fileSplitRatio = ratio }
                 }
+            } else {
+                fileColumn(visiblePaneIDs, height: height)
+                    .frame(width: width)
+                    .clipped()
             }
-        } else {
-            filePane(activePane)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func fileColumn(_ panes: [BrowserPaneID], height: CGFloat) -> some View {
+        if panes.count == 2 {
+            let dividerHeight = min(height, TerminalFileManagerLayout.dividerWidth)
+            let rowHeight = (height - dividerHeight) / 2
+            VStack(spacing: 0) {
+                filePane(panes[0])
+                    .frame(height: rowHeight)
+                    .clipped()
+                Rectangle()
+                    .fill(theme.paneBorderInactive)
+                    .frame(height: dividerHeight)
+                filePane(panes[1])
+                    .frame(height: rowHeight)
+                    .clipped()
+            }
+        } else if let pane = panes.first {
+            filePane(pane)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
         }
     }
 
@@ -89,7 +113,7 @@ extension TerminalFileManagerView {
     }
 
     func filePane(_ paneID: BrowserPaneID) -> some View {
-        let paneModel = paneID == .left ? leftModel : rightModel
+        let paneModel = modelForPane(paneID)
 
         return VStack(spacing: 0) {
             if tabs(for: paneID).count >= 2 {
@@ -115,10 +139,11 @@ extension TerminalFileManagerView {
                 reloadRelatedPanes: reloadAllPanes
             )
         }
+        .id(paneID)
     }
 
     func fileColumnWidthsBinding(for paneID: BrowserPaneID) -> Binding<FileListColumnWidths> {
-        if paneID == .left {
+        if paneID == .left || paneID == .bottomLeft {
             return Binding(
                 get: {
                     FileListColumnWidths(
@@ -199,7 +224,7 @@ extension TerminalFileManagerView {
     }
 
     func shouldShowCloseButton(forTabID tabID: FilePaneTab.ID, activeID: FilePaneTab.ID, tabCount: Int) -> Bool {
-        tabID == activeID && (tabCount > 1 || isSplitViewVisible)
+        tabID == activeID && (tabCount > 1 || visiblePaneIDs.count == 2)
     }
 
     func tabTitle(for directory: URL) -> String {

@@ -10,9 +10,12 @@ private enum DebugPaneToggleObserver {
 struct TerminalFileManagerView: View {
     @StateObject var leftModel: FileBrowserModel
     @StateObject var rightModel: FileBrowserModel
+    @StateObject var bottomLeftModel: FileBrowserModel
+    @StateObject var bottomRightModel: FileBrowserModel
     @StateObject var terminalModel: BuiltInTerminalModel
     @PortableStorage("TerminalFileManager.isPreviewVisible") var isPreviewVisible = true
     @PortableStorage("TerminalFileManager.isSplitViewVisible") var isSplitViewVisible = false
+    @PortableStorage("TerminalFileManager.isHorizontalSplitVisible") var isHorizontalSplitVisible = false
     @PortableStorage("TerminalFileManager.isFolderTreeVisible") var isFolderTreeVisible = true
     @PortableStorage("TerminalFileManager.isTerminalPaneVisible") var isTerminalPaneVisible = false
     @PortableStorage("TerminalFileManager.terminalPaneHeight") var terminalPaneHeight = TerminalFileManagerLayout.defaultTerminalPaneHeight
@@ -26,8 +29,12 @@ struct TerminalFileManagerView: View {
     @StateObject private var openDirectoryRouter = AppOpenDirectoryRouter.shared
     @State var leftTabs: [FilePaneTab]
     @State var rightTabs: [FilePaneTab]
+    @State var bottomLeftTabs: [FilePaneTab]
+    @State var bottomRightTabs: [FilePaneTab]
     @State var leftActiveTabID: FilePaneTab.ID
     @State var rightActiveTabID: FilePaneTab.ID
+    @State var bottomLeftActiveTabID: FilePaneTab.ID
+    @State var bottomRightActiveTabID: FilePaneTab.ID
     @State private var terminalDragStartHeight: Double?
     @State private var terminalDisplayHeight: Double?
     @State var rightFileColumnWidths = FileListColumnWidths()
@@ -113,13 +120,44 @@ struct TerminalFileManagerView: View {
             initialSplitViewVisible = defaults.bool(forKey: "TerminalFileManager.isSplitViewVisible")
         }
 
+        let restoresLayout = launchConfiguration.startupLayout == .restore
+        let initialHorizontalSplitVisible = restoresLayout
+            && defaults.bool(forKey: "TerminalFileManager.isHorizontalSplitVisible")
+        let initialActivePane = restoresLayout
+            ? defaults.string(forKey: "TerminalFileManager.activePane").flatMap(BrowserPaneID.init(rawValue:)) ?? .left
+            : .left
+        let bottomLeftURL = Self.restoredDirectory(
+            forKey: "TerminalFileManager.bottomLeftDirectory", fallback: initialLeftDirectory
+        )
+        let bottomRightURL = Self.restoredDirectory(
+            forKey: "TerminalFileManager.bottomRightDirectory", fallback: initialRightDirectory
+        )
+        let initialBottomLeftTabs = Self.restoredTabs(
+            forKey: "TerminalFileManager.bottomLeftTabs", fallback: bottomLeftURL
+        )
+        let initialBottomRightTabs = Self.restoredTabs(
+            forKey: "TerminalFileManager.bottomRightTabs", fallback: bottomRightURL
+        )
+        let bottomLeft = restoresLayout ? initialBottomLeftTabs : RestoredFilePaneTabs(
+            tabs: [FilePaneTab(directory: initialLeftDirectory)], activeIndex: 0
+        )
+        let bottomRight = restoresLayout ? initialBottomRightTabs : RestoredFilePaneTabs(
+            tabs: [FilePaneTab(directory: initialRightDirectory)], activeIndex: 0
+        )
+
         _leftModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: initialLeftDirectory))
         _rightModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: initialRightDirectory))
+        _bottomLeftModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: bottomLeft.activeDirectory))
+        _bottomRightModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: bottomRight.activeDirectory))
         _terminalModel = StateObject(wrappedValue: BuiltInTerminalModel(currentDirectory: initialLeftDirectory))
         _leftTabs = State(initialValue: initialLeftTabs)
         _rightTabs = State(initialValue: initialRightTabs)
+        _bottomLeftTabs = State(initialValue: bottomLeft.tabs)
+        _bottomRightTabs = State(initialValue: bottomRight.tabs)
         _leftActiveTabID = State(initialValue: initialLeftActiveTabID)
         _rightActiveTabID = State(initialValue: initialRightActiveTabID)
+        _bottomLeftActiveTabID = State(initialValue: bottomLeft.activeTabID)
+        _bottomRightActiveTabID = State(initialValue: bottomRight.activeTabID)
 
         // Startup-only settings: applied EXACTLY ONCE per process,
         // not on every re-init of the SwiftUI struct. SwiftUI
@@ -133,6 +171,8 @@ struct TerminalFileManagerView: View {
         Self.applyStartupOverridesIfNeeded(
             defaults: defaults,
             initialSplitViewVisible: initialSplitViewVisible,
+            initialHorizontalSplitVisible: initialHorizontalSplitVisible,
+            initialActivePane: initialActivePane,
             launchArguments: launchArguments,
             launchConfiguration: launchConfiguration
         )
@@ -142,6 +182,8 @@ struct TerminalFileManagerView: View {
     private static func applyStartupOverridesIfNeeded(
         defaults: PortablePreferences,
         initialSplitViewVisible: Bool,
+        initialHorizontalSplitVisible: Bool,
+        initialActivePane: BrowserPaneID,
         launchArguments: AppLaunchArguments.Parsed,
         launchConfiguration: AppLaunchConfiguration
     ) {
@@ -149,6 +191,7 @@ struct TerminalFileManagerView: View {
         hasAppliedStartupOverrides = true
 
         defaults.set(initialSplitViewVisible, forKey: "TerminalFileManager.isSplitViewVisible")
+        defaults.set(initialHorizontalSplitVisible, forKey: "TerminalFileManager.isHorizontalSplitVisible")
         if let previewVisible = launchArguments.previewVisible ?? launchConfiguration.startupPreviewVisible {
             defaults.set(previewVisible, forKey: "TerminalFileManager.isPreviewVisible")
         }
@@ -158,7 +201,7 @@ struct TerminalFileManagerView: View {
         if let folderTreeVisible = launchConfiguration.startupFolderTreeVisible {
             defaults.set(folderTreeVisible, forKey: "TerminalFileManager.isFolderTreeVisible")
         }
-        defaults.set(BrowserPaneID.left.rawValue, forKey: "TerminalFileManager.activePane")
+        defaults.set(initialActivePane.rawValue, forKey: "TerminalFileManager.activePane")
         defaults.set(ActiveArea.files.rawValue, forKey: "TerminalFileManager.activeArea")
     }
 
@@ -200,7 +243,7 @@ struct TerminalFileManagerView: View {
     private var keyboardHandlerEnabled: Bool {
         guard !isSearchFocused else { return false }
         guard activeArea != .terminal else { return false }
-        if leftModel.inlineNameEdit != nil || rightModel.inlineNameEdit != nil { return false }
+        if visiblePaneIDs.contains(where: { modelForPane($0).inlineNameEdit != nil }) { return false }
         return true
     }
 
@@ -216,6 +259,8 @@ struct TerminalFileManagerView: View {
             .onChange(of: rightModel.currentDirectory) {
                 onPaneDirectoryChange(.right)
             }
+            .onChange(of: bottomLeftModel.currentDirectory) { onPaneDirectoryChange(.bottomLeft) }
+            .onChange(of: bottomRightModel.currentDirectory) { onPaneDirectoryChange(.bottomRight) }
             .onChange(of: isTerminalPaneVisible) { _, isVisible in
                 terminalDragStartHeight = nil
                 terminalDisplayHeight = nil
@@ -232,9 +277,6 @@ struct TerminalFileManagerView: View {
                     isTerminalInputFocused = false
                 }
             }
-            .onChange(of: isSplitViewVisible) { oldValue, newValue in
-                onSplitViewVisibilityChange(from: oldValue, to: newValue)
-            }
             .onChange(of: isPreviewVisible) { oldValue, newValue in
                 onPreviewVisibilityChange(from: oldValue, to: newValue)
             }
@@ -250,6 +292,9 @@ struct TerminalFileManagerView: View {
                 if let visible = notification.object as? Bool {
                     setSplitViewVisible(visible)
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .terminalFileManagerSetHorizontalSplitVisibility)) { notification in
+                if let visible = notification.object as? Bool { setHorizontalSplitVisible(visible) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .terminalFileManagerSwapPanes)) { _ in
                 swapPanes()
@@ -281,17 +326,15 @@ struct TerminalFileManagerView: View {
     private var errorAlertView: AnyView {
         AnyView(notificationView
             .alert(activeErrorTitle, isPresented: Binding(
-                get: { leftModel.isShowingError || rightModel.isShowingError },
+                get: { errorModel != nil },
                 set: { isPresented in
                     if !isPresented {
-                        leftModel.dismissError()
-                        rightModel.dismissError()
+                        BrowserPaneID.allCases.forEach { modelForPane($0).dismissError() }
                     }
                 }
             )) {
                 Button(activeErrorButtonTitle, role: .cancel) {
-                    leftModel.dismissError()
-                    rightModel.dismissError()
+                    BrowserPaneID.allCases.forEach { modelForPane($0).dismissError() }
                 }
             } message: {
                 Text(activeErrorMessage)
@@ -317,16 +360,20 @@ struct TerminalFileManagerView: View {
         }
     }
 
+    private var errorModel: FileBrowserModel? {
+        BrowserPaneID.allCases.map { modelForPane($0) }.first(where: \.isShowingError)
+    }
+
     private var activeErrorTitle: String {
-        leftModel.isShowingError ? leftModel.errorTitle : rightModel.errorTitle
+        errorModel?.errorTitle ?? activeModel.errorTitle
     }
 
     private var activeErrorButtonTitle: String {
-        leftModel.isShowingError ? leftModel.errorButtonTitle : rightModel.errorButtonTitle
+        errorModel?.errorButtonTitle ?? activeModel.errorButtonTitle
     }
 
     private var activeErrorMessage: String {
-        leftModel.isShowingError ? leftModel.errorMessage : rightModel.errorMessage
+        errorModel?.errorMessage ?? activeModel.errorMessage
     }
 
     private func mainLayout(in geometry: GeometryProxy) -> some View {
@@ -337,7 +384,8 @@ struct TerminalFileManagerView: View {
             totalHeight: geometry.size.height,
             dividerHeight: dividerHeight,
             isTerminalVisible: isTerminalPaneVisible,
-            displayedTerminalHeight: terminalDisplayHeight ?? terminalPaneHeight
+            displayedTerminalHeight: terminalDisplayHeight ?? terminalPaneHeight,
+            minimumMainHeight: TerminalFileManagerLayout.minimumFileAreaHeight(isHorizontalSplitVisible: isHorizontalSplitVisible)
         )
         let terminalHeight = verticalLayout.terminalHeight
         let mainHeight = verticalLayout.mainHeight
@@ -387,7 +435,8 @@ struct TerminalFileManagerView: View {
                 isSplitViewVisible: isSplitViewVisible
             ),
             minimumWindowHeight: TerminalFileManagerLayout.minimumWindowHeight(
-                isTerminalPaneVisible: isTerminalPaneVisible
+                isTerminalPaneVisible: isTerminalPaneVisible,
+                isHorizontalSplitVisible: isHorizontalSplitVisible
             )
         )
     }
@@ -445,7 +494,8 @@ struct TerminalFileManagerView: View {
             totalHeight: totalHeight,
             dividerHeight: TerminalFileManagerLayout.dividerWidth,
             isTerminalVisible: true,
-            displayedTerminalHeight: proposedHeight
+            displayedTerminalHeight: proposedHeight,
+            minimumMainHeight: TerminalFileManagerLayout.minimumFileAreaHeight(isHorizontalSplitVisible: isHorizontalSplitVisible)
         )
         return Double(layout.terminalHeight)
     }
@@ -462,7 +512,8 @@ struct TerminalFileManagerView: View {
             totalHeight: oldTotalHeight,
             dividerHeight: dividerHeight,
             isTerminalVisible: true,
-            displayedTerminalHeight: terminalDisplayHeight ?? terminalPaneHeight
+            displayedTerminalHeight: terminalDisplayHeight ?? terminalPaneHeight,
+            minimumMainHeight: TerminalFileManagerLayout.minimumFileAreaHeight(isHorizontalSplitVisible: isHorizontalSplitVisible)
         )
         let proposedTerminalHeight = Double(
             oldLayout.terminalHeight + (newTotalHeight - oldTotalHeight)
@@ -471,16 +522,18 @@ struct TerminalFileManagerView: View {
             totalHeight: newTotalHeight,
             dividerHeight: dividerHeight,
             isTerminalVisible: true,
-            displayedTerminalHeight: proposedTerminalHeight
+            displayedTerminalHeight: proposedTerminalHeight,
+            minimumMainHeight: TerminalFileManagerLayout.minimumFileAreaHeight(isHorizontalSplitVisible: isHorizontalSplitVisible)
         )
         terminalDisplayHeight = Double(newLayout.terminalHeight)
     }
 
     private func onPaneDirectoryChange(_ paneID: BrowserPaneID) {
+        guard !tabs(for: paneID).isEmpty else { return }
         let paneModel = modelForPane(paneID)
-        PortablePreferences.shared.set(paneModel.currentDirectory.path, forKey: "TerminalFileManager.\(paneID.rawValue)Directory")
+        PortablePreferences.shared.set(paneModel.currentDirectory.path, forKey: directoryStorageKey(for: paneID))
         updateActiveTabDirectory(paneModel.currentDirectory, for: paneID)
-        isSearchFocused = false
+        if paneID == activePane { isSearchFocused = false }
     }
 
     private func handleAppear() {
@@ -503,11 +556,11 @@ struct TerminalFileManagerView: View {
             setTerminalPaneVisible(true, focus: true)
             terminalModel.copyDroppedCommand(urls)
         }
-        if leftModel.prepareTerminalCommandHandler == nil {
-            leftModel.prepareTerminalCommandHandler = handler
-        }
-        if rightModel.prepareTerminalCommandHandler == nil {
-            rightModel.prepareTerminalCommandHandler = handler
+        for pane in BrowserPaneID.allCases {
+            let model = modelForPane(pane)
+            if model.prepareTerminalCommandHandler == nil {
+                model.prepareTerminalCommandHandler = handler
+            }
         }
     }
 
@@ -553,9 +606,9 @@ struct TerminalFileManagerView: View {
         // its own focus through `openRequestedDirectoryIfNeeded`.
         guard openDirectoryRouter.request == nil else { return }
 
-        activePane = .left
-        if leftModel.canGoUp {
-            leftModel.isParentDirectorySelected = true
+        activePane = visiblePaneIDs[0]
+        if activeModel.canGoUp {
+            activeModel.isParentDirectorySelected = true
         }
         // Use `focusFilePane()` so the keyboard focus actually
         // lands on the file pane's key-handler view at startup.
@@ -574,9 +627,9 @@ struct TerminalFileManagerView: View {
             return
         }
 
-        activePane = .left
+        activePane = visiblePaneIDs[0]
         activeArea = .files
-        leftModel.navigate(to: directory, opensParentForFiles: true)
+        activeModel.navigate(to: directory, opensParentForFiles: true)
         NSApp.activate()
     }
 }

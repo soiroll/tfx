@@ -47,8 +47,18 @@ extension TerminalFileManagerView {
             }
             .toggleStyle(.button)
             .quickHelp(
-                isSplitViewVisible ? LocalizedStringResource("Use single pane") : LocalizedStringResource("Use split panes"),
+                isSplitViewVisible ? LocalizedStringResource("Remove vertical split") : LocalizedStringResource("Split panes vertically"),
                 shortcut: shortcutStore.info(.toggleSplit),
+                text: $hoverHelpText
+            )
+
+            Toggle(isOn: Binding(get: { isHorizontalSplitVisible }, set: { setHorizontalSplitVisible($0) })) {
+                Image(systemName: "rectangle.split.1x2")
+            }
+            .toggleStyle(.button)
+            .quickHelp(
+                isHorizontalSplitVisible ? LocalizedStringResource("Remove horizontal split") : LocalizedStringResource("Split panes horizontally"),
+                shortcut: shortcutStore.info(.toggleHorizontalSplit),
                 text: $hoverHelpText
             )
 

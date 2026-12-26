@@ -102,11 +102,21 @@ extension TerminalFileManagerView {
     }
 
     func tabs(for paneID: BrowserPaneID) -> [FilePaneTab] {
-        paneID == .left ? leftTabs : rightTabs
+        switch paneID {
+        case .left: leftTabs
+        case .right: rightTabs
+        case .bottomLeft: bottomLeftTabs
+        case .bottomRight: bottomRightTabs
+        }
     }
 
     func activeTabID(for paneID: BrowserPaneID) -> FilePaneTab.ID {
-        paneID == .left ? leftActiveTabID : rightActiveTabID
+        switch paneID {
+        case .left: leftActiveTabID
+        case .right: rightActiveTabID
+        case .bottomLeft: bottomLeftActiveTabID
+        case .bottomRight: bottomRightActiveTabID
+        }
     }
 
     func activeTabIndex(for paneID: BrowserPaneID) -> Int {
@@ -125,18 +135,24 @@ extension TerminalFileManagerView {
     }
 
     func setActiveTabID(_ id: FilePaneTab.ID, for paneID: BrowserPaneID) {
-        if paneID == .left {
+        switch paneID {
+        case .left:
             leftActiveTabID = id
-        } else {
+        case .right:
             rightActiveTabID = id
+        case .bottomLeft: bottomLeftActiveTabID = id
+        case .bottomRight: bottomRightActiveTabID = id
         }
     }
 
     func setTabs(_ tabs: [FilePaneTab], for paneID: BrowserPaneID) {
-        if paneID == .left {
+        switch paneID {
+        case .left:
             leftTabs = tabs
-        } else {
+        case .right:
             rightTabs = tabs
+        case .bottomLeft: bottomLeftTabs = tabs
+        case .bottomRight: bottomRightTabs = tabs
         }
     }
 
@@ -151,8 +167,8 @@ extension TerminalFileManagerView {
         }
         updateActiveTabDirectory(model.currentDirectory, for: paneID)
         guard let destination = tabs(for: paneID).first(where: { $0.id == tab.id }) else { return }
-        let paneTabs = paneID == .left ? $leftTabs : $rightTabs
-        let activeID = paneID == .left ? $leftActiveTabID : $rightActiveTabID
+        let paneTabs = tabsBinding(for: paneID)
+        let activeID = activeTabBinding(for: paneID)
         let storageKey = tabStorageKey(for: paneID)
         model.navigate(to: destination.directory, recordsHistory: false, pendingTabID: destination.id, beforeCommit: {
             guard activeID.wrappedValue == sourceID,
@@ -194,8 +210,8 @@ extension TerminalFileManagerView {
         paneTabs.remove(at: closingIndex)
         let nextIndex = min(closingIndex, paneTabs.count - 1)
         let nextTab = paneTabs[nextIndex]
-        let tabsBinding = paneID == .left ? $leftTabs : $rightTabs
-        let activeID = paneID == .left ? $leftActiveTabID : $rightActiveTabID
+        let tabsBinding = tabsBinding(for: paneID)
+        let activeID = activeTabBinding(for: paneID)
         let storageKey = tabStorageKey(for: paneID)
         activePane = paneID
         activeArea = .files
@@ -221,11 +237,16 @@ extension TerminalFileManagerView {
     }
 
     func closeSingleTabPaneIfPossible(_ paneID: BrowserPaneID) {
-        guard isSplitViewVisible else { return }
-        modelForPane(paneID).cancelPendingNavigation()
-        activePane = paneID == .left ? .right : .left
+        let panes = visiblePaneIDs
+        guard panes.count == 2, panes.contains(paneID),
+              let other = panes.first(where: { $0 != paneID }) else { return }
+        activePane = other
         activeArea = .files
-        setSplitViewVisible(false)
+        if isSplitViewVisible {
+            setSplitViewVisible(false)
+        } else {
+            setHorizontalSplitVisible(false)
+        }
     }
 
     func selectAdjacentTab(delta: Int, in paneID: BrowserPaneID? = nil) {
@@ -272,16 +293,29 @@ extension TerminalFileManagerView {
     }
 
     func tabStorageKey(for paneID: BrowserPaneID) -> String {
-        switch paneID {
-        case .left:
-            return "TerminalFileManager.leftTabs"
-        case .right:
-            return "TerminalFileManager.rightTabs"
+        "TerminalFileManager.\(paneID.rawValue)Tabs"
+    }
+
+    func directoryStorageKey(for paneID: BrowserPaneID) -> String {
+        "TerminalFileManager.\(paneID.rawValue)Directory"
+    }
+
+    func tabsBinding(for pane: BrowserPaneID) -> Binding<[FilePaneTab]> {
+        switch pane {
+        case .left: $leftTabs
+        case .right: $rightTabs
+        case .bottomLeft: $bottomLeftTabs
+        case .bottomRight: $bottomRightTabs
         }
     }
 
-    func modelForPane(_ paneID: BrowserPaneID) -> FileBrowserModel {
-        paneID == .left ? leftModel : rightModel
+    func activeTabBinding(for pane: BrowserPaneID) -> Binding<FilePaneTab.ID> {
+        switch pane {
+        case .left: $leftActiveTabID
+        case .right: $rightActiveTabID
+        case .bottomLeft: $bottomLeftActiveTabID
+        case .bottomRight: $bottomRightActiveTabID
+        }
     }
 }
 #endif

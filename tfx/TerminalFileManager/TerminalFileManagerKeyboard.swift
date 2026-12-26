@@ -251,6 +251,11 @@ extension TerminalFileManagerView {
             return true
         }
 
+        if shortcutStore.info(.toggleHorizontalSplit).matches(event) {
+            setHorizontalSplitVisible(!isHorizontalSplitVisible)
+            return true
+        }
+
         if shortcutStore.info(.toggleFolderTree).matches(event) {
             toggleVisibility(.folderTree)
             return true
@@ -292,72 +297,15 @@ extension TerminalFileManagerView {
         return false
     }
 
-    /// Cycle keyboard focus across the visible targets.
-    ///
-    /// Forward order: left file pane → right file pane (when split is on)
-    /// → terminal (when visible) → back to left. Reverse runs the same
-    /// cycle backwards.
-    ///
-    /// The folder tree is deliberately excluded from Tab cycling — it
-    /// can still be focused by clicking, and arrow keys / shortcuts
-    /// continue to work once it has focus, but Tab moves only across
-    /// the working surfaces.
+    /// Tab cycles through the visible file panes in row order.
     private func cycleKeyboardFocus(reverse: Bool) {
-        let stops = focusStops()
-        guard !stops.isEmpty else { return }
-
-        let currentIndex = stops.firstIndex(of: currentFocusStop()) ?? 0
-        let nextIndex: Int
-        if reverse {
-            nextIndex = (currentIndex - 1 + stops.count) % stops.count
-        } else {
-            nextIndex = (currentIndex + 1) % stops.count
-        }
-        applyFocusStop(stops[nextIndex])
+        let panes = visiblePaneIDs
+        guard let currentIndex = panes.firstIndex(of: activePane) else { return }
+        let delta = reverse ? -1 : 1
+        activePane = panes[(currentIndex + delta + panes.count) % panes.count]
+        activeArea = .files
+        activeModel.ensureFileSelection()
     }
 
-    private func focusStops() -> [FocusStop] {
-        // Tab cycles only across the file panes. Terminal is
-        // intentionally excluded — it is a text-input surface
-        // where Tab has its own meaning (shell completion). The
-        // dedicated `focusTerminalPane` shortcut or a mouse
-        // click is still available for moving focus there.
-        return isSplitViewVisible ? [.fileLeft, .fileRight] : [.fileLeft]
-    }
-
-    private func currentFocusStop() -> FocusStop {
-        if activeArea == .folderTree {
-            return .folderTree
-        }
-        if activeArea == .terminal {
-            return .terminal
-        }
-        return activePane == .left ? .fileLeft : .fileRight
-    }
-
-    private func applyFocusStop(_ stop: FocusStop) {
-        switch stop {
-        case .folderTree:
-            activeArea = .folderTree
-            activeModel.ensureFolderTreeSelection()
-        case .fileLeft:
-            activePane = .left
-            activeArea = .files
-            leftModel.ensureFileSelection()
-        case .fileRight:
-            activePane = .right
-            activeArea = .files
-            rightModel.ensureFileSelection()
-        case .terminal:
-            focusTerminalPane()
-        }
-    }
-}
-
-private enum FocusStop {
-    case folderTree
-    case fileLeft
-    case fileRight
-    case terminal
 }
 #endif

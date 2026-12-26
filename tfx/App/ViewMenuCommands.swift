@@ -11,6 +11,7 @@ import SwiftUI
 struct ViewMenuCommands: Commands {
     @PortableStorage("TerminalFileManager.isPreviewVisible") private var isPreviewVisible = true
     @PortableStorage("TerminalFileManager.isSplitViewVisible") private var isSplitViewVisible = false
+    @PortableStorage("TerminalFileManager.isHorizontalSplitVisible") private var isHorizontalSplitVisible = false
     @PortableStorage("TerminalFileManager.isTerminalPaneVisible") private var isTerminalPaneVisible = false
     @PortableStorage("TerminalFileManager.isFolderTreeVisible") private var isFolderTreeVisible = true
     @ObservedObject var shortcutStore: ShortcutStore
@@ -23,11 +24,16 @@ struct ViewMenuCommands: Commands {
             Toggle("Show Preview Pane", isOn: $isPreviewVisible)
                 .keyboardShortcut(shortcutStore.info(.togglePreview))
 
-            Toggle("Split View", isOn: Binding(
+            Toggle("Split Vertically", isOn: Binding(
                 get: { isSplitViewVisible },
                 set: { NotificationCenter.default.post(name: .terminalFileManagerSetSplitVisibility, object: $0) }
             ))
                 .keyboardShortcut(shortcutStore.info(.toggleSplit))
+
+            Toggle("Split Horizontally", isOn: Binding(get: { isHorizontalSplitVisible }, set: {
+                NotificationCenter.default.post(name: .terminalFileManagerSetHorizontalSplitVisibility, object: $0)
+            }))
+                .keyboardShortcut(shortcutStore.info(.toggleHorizontalSplit))
 
             Toggle("Built-in Terminal Pane", isOn: $isTerminalPaneVisible)
                 .keyboardShortcut(shortcutStore.info(.toggleTerminalPane))

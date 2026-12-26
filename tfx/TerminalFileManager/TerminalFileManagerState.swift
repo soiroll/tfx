@@ -22,7 +22,16 @@ extension TerminalFileManagerView {
     }
 
     var activeModel: FileBrowserModel {
-        activePane == .left ? leftModel : rightModel
+        modelForPane(activePane)
+    }
+
+    func modelForPane(_ pane: BrowserPaneID) -> FileBrowserModel {
+        switch pane {
+        case .left: leftModel
+        case .right: rightModel
+        case .bottomLeft: bottomLeftModel
+        case .bottomRight: bottomRightModel
+        }
     }
 
     var model: FileBrowserModel {
@@ -54,25 +63,85 @@ extension TerminalFileManagerView {
         return protectedDirectory.deletingLastPathComponent().standardizedFileURL
     }
 
+    var visiblePaneIDs: [BrowserPaneID] {
+        BrowserPaneID.visiblePanes(
+            verticalSplit: isSplitViewVisible,
+            horizontalSplit: isHorizontalSplitVisible,
+            activePane: activePane
+        )
+    }
+
     func reloadAllPanes() {
-        leftModel.reload()
-        rightModel.reload()
-        // Expand only — each `reload()` seeds its own folder-tree
-        // cache from the listing it just read, so an extra
-        // `loadChildren` enumeration here would be redundant.
+        visiblePaneIDs.forEach { modelForPane($0).reload() }
         activeModel.markFolderExpanded(activeModel.currentDirectory)
     }
 
-    func setSplitViewVisible(_ isVisible: Bool) {
-        guard isSplitViewVisible != isVisible else { return }
-        if !isVisible {
-            let hiddenModel = activePane == .left ? rightModel : leftModel
-            hiddenModel.cancelPendingNavigation()
+    func setSplitViewVisible(_ visible: Bool) {
+        guard isSplitViewVisible != visible else { return }
+        changeFileSplit(visible: visible, vertical: true)
+    }
+
+    func setHorizontalSplitVisible(_ visible: Bool) {
+        guard isHorizontalSplitVisible != visible else { return }
+        changeFileSplit(visible: visible, vertical: false)
+    }
+
+    /// The active pane anchors any collapsed row or column. Surviving
+    /// panes retain their models, tabs and IDs across layout changes.
+    private func changeFileSplit(visible: Bool, vertical: Bool) {
+        let oldPanes = visiblePaneIDs
+        let newPanes = BrowserPaneID.visiblePanes(
+            verticalSplit: vertical ? visible : isSplitViewVisible,
+            horizontalSplit: vertical ? isHorizontalSplitVisible : visible,
+            activePane: activePane
+        )
+        if vertical {
+            fileSplitDragStart = nil
+            if visible { fileSplitRatio = 0.5 }
         }
-        isSplitViewVisible = isVisible
-        // The directory-sync side effect now lives in `onSplitViewVisibilityChange`
-        // so the same behavior runs whether the flag is flipped from the toolbar,
-        // the View menu, or a keyboard shortcut.
+
+        if visible {
+            for pane in newPanes where !oldPanes.contains(pane) {
+                let source = vertical ? pane.oppositeColumn : pane.oppositeRow
+                // Expansion to four always creates new tabs in both
+                // panes. Two-pane mode retains the previous tabs, if any.
+                initializeSplitPane(pane, from: source, replacesTabs: newPanes.count == 4)
+            }
+        } else {
+            for pane in oldPanes where !newPanes.contains(pane) {
+                let source = vertical ? pane.oppositeColumn : pane.oppositeRow
+                let model = modelForPane(pane)
+                model.cancelPendingNavigation()
+                model.cancelInlineNameEdit()
+                if oldPanes.count == 4 {
+                    setTabs([], for: pane)
+                    model.resetForSplit(from: modelForPane(source))
+                    PortablePreferences.shared.set(nil, forKey: tabStorageKey(for: pane))
+                    PortablePreferences.shared.set(nil, forKey: directoryStorageKey(for: pane))
+                }
+            }
+        }
+
+        if vertical {
+            isSplitViewVisible = visible
+        } else {
+            isHorizontalSplitVisible = visible
+        }
+    }
+
+    private func initializeSplitPane(_ pane: BrowserPaneID, from source: BrowserPaneID, replacesTabs: Bool) {
+        let model = modelForPane(pane)
+        let createsTabs = replacesTabs || tabs(for: pane).isEmpty
+        model.resetForSplit(from: modelForPane(source), discardsHistory: createsTabs)
+        if createsTabs {
+            let tab = FilePaneTab(directory: model.currentDirectory)
+            setTabs([tab], for: pane)
+            setActiveTabID(tab.id, for: pane)
+        } else {
+            updateActiveTabDirectory(model.currentDirectory, for: pane)
+        }
+        persistTabs(for: pane)
+        PortablePreferences.shared.set(model.currentDirectory.path, forKey: directoryStorageKey(for: pane))
     }
 
     func setTerminalPaneVisible(_ isVisible: Bool, focus: Bool = false) {
@@ -187,31 +256,6 @@ extension TerminalFileManagerView {
         setTerminalPaneVisible(false, focus: false)
     }
 
-    /// Side-effect handler for `isSplitViewVisible` changes.
-    /// `MainPaneSplitView.Coordinator` re-renders on this PortableStorage
-    /// flip (via its bound input) and refreshes
-    /// `NSWindow.contentMinSize` itself; this handler only owns the
-    /// directory-sync side effect that pulls the other pane onto
-    /// the active directory when split first turns on.
-    func onSplitViewVisibilityChange(from oldValue: Bool, to newValue: Bool) {
-        guard oldValue != newValue else { return }
-        if newValue {
-            fileSplitRatio = 0.5
-            fileSplitDragStart = nil
-        } else {
-            fileSplitDragStart = nil
-            let hiddenModel = activePane == .left ? rightModel : leftModel
-            hiddenModel.cancelPendingNavigation()
-            return
-        }
-        let sourceModel = activeModel
-        let targetModel = activePane == .left ? rightModel : leftModel
-        targetModel.navigate(
-            to: sourceModel.currentDirectory,
-            recordsHistory: false
-        )
-    }
-
     /// Side-effect handler for `isFolderTreeVisible` changes.
     /// `MainPaneSplitView.Coordinator` owns the window
     /// `contentMinSize` and pane reallocation; this handler only
@@ -237,12 +281,14 @@ extension TerminalFileManagerView {
     /// history on both sides so `Cmd+[` rolls back the swap.
     func swapPanes() {
         guard isSplitViewVisible else { return }
-        leftModel.swapDirectories(with: rightModel)
+        let left = activePane.isRightColumn ? activePane.oppositeColumn : activePane
+        modelForPane(left).swapDirectories(with: modelForPane(left.oppositeColumn))
     }
 }
 
 extension Notification.Name {
     static let terminalFileManagerSetSplitVisibility = Notification.Name("TerminalFileManager.setSplitVisibility")
+    static let terminalFileManagerSetHorizontalSplitVisibility = Notification.Name("TerminalFileManager.setHorizontalSplitVisibility")
     /// Posted by `ViewMenuCommands` to request a left ⇄ right pane swap.
     /// Observed by `TerminalFileManagerView`.
     static let terminalFileManagerSwapPanes = Notification.Name("TerminalFileManager.swapPanes")

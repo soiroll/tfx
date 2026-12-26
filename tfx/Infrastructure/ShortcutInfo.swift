@@ -185,6 +185,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case togglePreview
     case quickPreview
     case toggleSplit
+    case toggleHorizontalSplit
     case swapPanes
     case focusSearch
     case toggleHidden
@@ -231,6 +232,7 @@ enum Shortcuts {
         .togglePreview: ShortcutInfo(key: "p", modifiers: .command),
         .quickPreview: ShortcutInfo(key: " ", modifiers: []),
         .toggleSplit: ShortcutInfo(key: "\\", modifiers: .command),
+        .toggleHorizontalSplit: ShortcutInfo(key: "\\", modifiers: [.command, .shift]),
         .swapPanes: ShortcutInfo(key: "x", modifiers: [.command, .shift]),
         .focusSearch: ShortcutInfo(key: "f", modifiers: .command),
         .toggleHidden: ShortcutInfo(key: ".", modifiers: [.command, .shift]),

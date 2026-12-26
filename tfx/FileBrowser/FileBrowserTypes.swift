@@ -1,9 +1,44 @@
 #if os(macOS)
 import Foundation
 
-enum BrowserPaneID: String {
+enum BrowserPaneID: String, CaseIterable {
     case left
     case right
+    case bottomLeft
+    case bottomRight
+
+    var isRightColumn: Bool {
+        self == .right || self == .bottomRight
+    }
+
+    var isBottomRow: Bool {
+        self == .bottomLeft || self == .bottomRight
+    }
+
+    var oppositeColumn: Self {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .bottomLeft: .bottomRight
+        case .bottomRight: .bottomLeft
+        }
+    }
+
+    var oppositeRow: Self {
+        switch self {
+        case .left: .bottomLeft
+        case .right: .bottomRight
+        case .bottomLeft: .left
+        case .bottomRight: .right
+        }
+    }
+
+    static func visiblePanes(verticalSplit: Bool, horizontalSplit: Bool, activePane: Self) -> [Self] {
+        allCases.filter { pane in
+            (verticalSplit || pane.isRightColumn == activePane.isRightColumn)
+                && (horizontalSplit || pane.isBottomRow == activePane.isBottomRow)
+        }
+    }
 }
 
 enum ActiveArea: String {

@@ -119,6 +119,27 @@ extension FileBrowserModel {
         handler?()
     }
 
+    /// Use the already committed source location so the new pane's model
+    /// and tabs agree immediately, even while its listing loads.
+    func resetForSplit(from source: FileBrowserModel, discardsHistory: Bool = true) {
+        cancelPendingNavigation()
+        cancelInlineNameEdit()
+        dismissError()
+        if discardsHistory {
+            navigationHistory = FileBrowserNavigationHistory()
+        } else if currentDirectory == source.currentDirectory && isBrowsingArchive == source.isBrowsingArchive {
+            return
+        }
+        let destination = FileBrowserNavigationDestination(
+            url: source.currentDirectory,
+            isArchive: source.isBrowsingArchive
+        )
+        commitNavigation(
+            to: destination, recordsHistory: false, expandsTarget: true,
+            selecting: nil, updatesFolderTreeSelection: true, anchorsFolderTreeToTop: true
+        )
+    }
+
     func swapDirectories(with other: FileBrowserModel) {
         guard currentDirectory.standardizedFileURL.path != other.currentDirectory.standardizedFileURL.path else { return }
         cancelPendingNavigation()

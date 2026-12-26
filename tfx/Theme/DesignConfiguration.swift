@@ -363,6 +363,7 @@ enum DesignConfigurationLoader {
     openTerminal = "cmd+shift+t"
     togglePreview = "cmd+p"
     toggleSplit = "cmd+backslash"
+    toggleHorizontalSplit = "cmd+shift+backslash"
     swapPanes = "cmd+shift+x"
     focusSearch = "cmd+f"
     toggleHidden = "cmd+shift+."

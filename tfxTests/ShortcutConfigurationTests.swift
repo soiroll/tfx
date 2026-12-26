@@ -18,6 +18,7 @@ struct ShortcutConfigurationTests {
         reload = "cmd+shift+l"
         openTerminal = "f12"
         toggleSplit = "cmd+backslash"
+        toggleHorizontalSplit = "cmd+shift+backslash"
         goUp = "cmd+up"
         rename = "ctrl+r"
         copyPath = "cmd+option+c"
@@ -27,6 +28,7 @@ struct ShortcutConfigurationTests {
         #expect(shortcuts[.reload] == ShortcutInfo(key: "l", modifiers: [.command, .shift]))
         #expect(shortcuts[.openTerminal] == ShortcutInfo(key: KeyEquivalent(f12), modifiers: []))
         #expect(shortcuts[.toggleSplit] == ShortcutInfo(key: "\\", modifiers: .command))
+        #expect(shortcuts[.toggleHorizontalSplit] == ShortcutInfo(key: "\\", modifiers: [.command, .shift]))
         #expect(shortcuts[.goUp] == ShortcutInfo(key: .upArrow, modifiers: .command))
         #expect(shortcuts[.rename] == ShortcutInfo(key: "r", modifiers: .control))
         #expect(shortcuts[.copyPath] == ShortcutInfo(key: "c", modifiers: [.command, .option]))

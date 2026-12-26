@@ -32,11 +32,18 @@ enum TerminalFileManagerLayout {
     /// for quick browsing.
     static let minimumWindowHeight: CGFloat = 300
 
-    static func minimumWindowHeight(isTerminalPaneVisible: Bool) -> CGFloat {
-        if isTerminalPaneVisible {
-            return minimumWindowHeight + minimumTerminalPaneHeight + dividerWidth
+    static func minimumWindowHeight(
+        isTerminalPaneVisible: Bool,
+        isHorizontalSplitVisible: Bool = false
+    ) -> CGFloat {
+        var height = minimumWindowHeight
+        if isHorizontalSplitVisible {
+            height += minimumMainAreaHeight + dividerWidth
         }
-        return minimumWindowHeight
+        if isTerminalPaneVisible {
+            height += minimumTerminalPaneHeight + dividerWidth
+        }
+        return height
     }
 
     // MARK: - Folder tree
@@ -60,6 +67,10 @@ enum TerminalFileManagerLayout {
     /// so a 300pt-tall window can still display the file list above
     /// the header + status bar (when the terminal pane is hidden).
     static let minimumMainAreaHeight: CGFloat = 200
+
+    static func minimumFileAreaHeight(isHorizontalSplitVisible: Bool) -> CGFloat {
+        isHorizontalSplitVisible ? minimumMainAreaHeight * 2 + dividerWidth : minimumMainAreaHeight
+    }
 
     // MARK: - File pane (single + split)
 
