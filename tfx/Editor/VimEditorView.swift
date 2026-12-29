@@ -13,6 +13,8 @@ final class VimEditorSession: ObservableObject {
     @Published var prompt: String?
     var paneID: BrowserPaneID?
     init() { EditorSessionRegistry.sessions.add(self) }
+    var restoreEditorFocus: (() -> Void)?
+    var submitPrompt: ((String) -> Void)?
     var didSave: (() -> Void)?
     var isDirty: Bool { document.map { $0.encoded(text) != $0.original } ?? false }
 
@@ -60,6 +62,7 @@ final class VimEditorSession: ObservableObject {
 
 struct VimEditorView: View {
     @ObservedObject var session: VimEditorSession
+    @FocusState private var promptFocused: Bool
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -71,11 +74,30 @@ struct VimEditorView: View {
             }.padding(8)
             VimEditorText(session: session).id(session.document?.url)
             HStack {
-                Text(session.prompt ?? session.mode.rawValue).fontWeight(.bold)
+                if session.prompt != nil {
+                    Text(String(session.prompt?.prefix(1) ?? ""))
+                    TextField("", text: Binding(
+                        get: { String((session.prompt ?? "").dropFirst()) },
+                        set: { session.prompt = String((session.prompt ?? "/").prefix(1)) + $0 }
+                    ))
+                    .textFieldStyle(.plain)
+                    .focused($promptFocused)
+                    .onSubmit {
+                        if let prompt = session.prompt { session.submitPrompt?(prompt) }
+                    }
+                    .onExitCommand { session.prompt = nil }
+                } else {
+                    Text(session.mode.rawValue).fontWeight(.bold)
+                }
                 Text(session.message).lineLimit(2)
                 Spacer()
             }.font(.system(.caption, design: .monospaced)).padding(8)
-        }.background(EditorPointerGuard(session: session))
+        }
+        .onChange(of: session.prompt == nil) { _, isClosed in
+            promptFocused = !isClosed
+            if isClosed { session.restoreEditorFocus?() }
+        }
+        .background(EditorPointerGuard(session: session))
     }
 }
 
@@ -87,6 +109,11 @@ struct VimEditorText: NSViewRepresentable {
         scroll.hasHorizontalScroller = true
         let text = VimTextView()
         text.session = session
+        session.submitPrompt = { [weak text] prompt in text?.executePrompt(prompt) }
+        session.restoreEditorFocus = { [weak text] in
+            guard let text else { return }
+            text.window?.makeFirstResponder(text)
+        }
         text.string = session.text
         text.isRichText = false
         text.isAutomaticQuoteSubstitutionEnabled = false
@@ -141,28 +168,6 @@ final class VimTextView: NSTextView {
             if session.mode == .normal { session.close(); return }
             session.mode = .normal
             setSelectedRange(NSRange(location: min(selectedRange().location, source.length), length: 0))
-            return
-        }
-        if let prompt = session.prompt {
-            if event.keyCode == 36 {
-                session.prompt = nil
-                if prompt.hasPrefix(":") {
-                    switch String(prompt.dropFirst()) {
-                    case "w": session.save()
-                    case "wq": if session.save() { session.close(force: true) }
-                    case "q": session.close()
-                    case "q!": session.close(force: true)
-                    default: session.message = "Unknown command"
-                    }
-                } else {
-                    search = String(prompt.dropFirst())
-                    find(reverse: false)
-                }
-            } else if event.keyCode == 51 {
-                if prompt.count > 1 { session.prompt = String(prompt.dropLast()) }
-            } else if !event.modifierFlags.contains(.control), key.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
-                session.prompt = prompt + (event.characters ?? key)
-            }
             return
         }
         if session.mode == .insert { super.keyDown(with: event); return }
@@ -255,6 +260,24 @@ final class VimTextView: NSTextView {
             setSelectedRange(NSRange(location: lo, length: hi - lo))
         } else { setSelectedRange(NSRange(location: cursor, length: 0)) }
         scrollRangeToVisible(selectedRange())
+    }
+
+    func executePrompt(_ prompt: String) {
+        guard let session else { return }
+        session.prompt = nil
+        if prompt.hasPrefix(":") {
+            switch String(prompt.dropFirst()) {
+            case "w": session.save()
+            case "wq": if session.save() { session.close(force: true) }
+            case "q": session.close()
+            case "q!": session.close(force: true)
+            default: session.message = "Unknown command"
+            }
+        } else {
+            search = String(prompt.dropFirst())
+            find(reverse: false)
+        }
+        if session.document != nil { window?.makeFirstResponder(self) }
     }
 
     private func previousCharacter(_ index: Int) -> Int {
