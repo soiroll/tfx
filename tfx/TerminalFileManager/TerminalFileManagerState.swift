@@ -8,6 +8,7 @@ extension TerminalFileManagerView {
             BrowserPaneID(rawValue: activePaneRawValue) ?? .left
         }
         nonmutating set {
+            guard activePane == newValue || editorSession.close() else { return }
             activePaneRawValue = newValue.rawValue
         }
     }

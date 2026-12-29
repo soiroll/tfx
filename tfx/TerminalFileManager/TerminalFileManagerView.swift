@@ -43,6 +43,10 @@ struct TerminalFileManagerView: View {
     @State var isFileListSettingsPresented = false
     @State var isEditorSettingsPresented = false
     @State var isQuickPreviewPresented = false
+    @StateObject var editorSession = VimEditorSession()
+    @State var vimPending = ""
+    @State var vimPendingTime: Date?
+    @State var vimEnabled = VimConfiguration.loadEnabled()
     @State var hoverHelpText = ""
     @State private var hasAppliedStartupFocus = false
     @FocusState var isSearchFocused: Bool
@@ -223,6 +227,11 @@ struct TerminalFileManagerView: View {
             .background(KeyboardEventHandler(isEnabled: keyboardHandlerEnabled) { event in
                 handleKeyEvent(event)
             })
+            .onReceive(NotificationCenter.default.publisher(for: VimConfiguration.reloadNotification)) { _ in
+                vimEnabled = VimConfiguration.loadEnabled()
+                vimPending = ""
+            }
+            .background(EditorWindowGuard(session: editorSession))
             .background(Color.clear)
         )
     }
@@ -241,6 +250,7 @@ struct TerminalFileManagerView: View {
     ///     folder name field appearing to auto-commit before
     ///     the user can type a single character).
     private var keyboardHandlerEnabled: Bool {
+        guard editorSession.document == nil else { return false }
         guard !isSearchFocused else { return false }
         guard activeArea != .terminal else { return false }
         if visiblePaneIDs.contains(where: { modelForPane($0).inlineNameEdit != nil }) { return false }

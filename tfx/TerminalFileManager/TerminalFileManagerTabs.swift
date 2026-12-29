@@ -157,6 +157,7 @@ extension TerminalFileManagerView {
     }
 
     func switchToTab(_ tab: FilePaneTab, in paneID: BrowserPaneID) {
+        guard editorSession.close() else { return }
         activePane = paneID
         activeArea = .files
         let sourceID = activeTabID(for: paneID)
@@ -182,6 +183,7 @@ extension TerminalFileManagerView {
     }
 
     func openNewTab(in paneID: BrowserPaneID? = nil) {
+        guard editorSession.close() else { return }
         let paneID = paneID ?? activePane
         modelForPane(paneID).cancelPendingNavigation()
         updateActiveTabDirectory(modelForPane(paneID).currentDirectory, for: paneID)
@@ -197,6 +199,7 @@ extension TerminalFileManagerView {
     }
 
     func closeActiveTab(in paneID: BrowserPaneID? = nil) {
+        guard editorSession.close() else { return }
         let paneID = paneID ?? activePane
         var paneTabs = tabs(for: paneID)
         guard paneTabs.count > 1 else {
@@ -237,6 +240,7 @@ extension TerminalFileManagerView {
     }
 
     func closeSingleTabPaneIfPossible(_ paneID: BrowserPaneID) {
+        guard editorSession.close() else { return }
         let panes = visiblePaneIDs
         guard panes.count == 2, panes.contains(paneID),
               let other = panes.first(where: { $0 != paneID }) else { return }

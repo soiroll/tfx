@@ -120,6 +120,9 @@ extension TerminalFileManagerView {
                 filePaneTabStrip(paneID)
             }
 
+            if editorSession.document != nil && editorSession.paneID == paneID {
+                VimEditorView(session: editorSession)
+            } else {
             FilePane(
                 model: paneModel,
                 paneID: paneID,
@@ -138,8 +141,13 @@ extension TerminalFileManagerView {
                 },
                 reloadRelatedPanes: reloadAllPanes
             )
+            }
         }
         .id(paneID)
+        .onAppear {
+            let session = editorSession
+            paneModel.canLeaveEditor = { [weak session] in session?.close() ?? true }
+        }
     }
 
     func fileColumnWidthsBinding(for paneID: BrowserPaneID) -> Binding<FileListColumnWidths> {

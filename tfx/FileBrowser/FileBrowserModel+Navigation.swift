@@ -26,6 +26,7 @@ extension FileBrowserModel {
         beforeCommit: (() -> Bool)? = nil,
         onSuccess: (() -> Void)? = nil
     ) {
+        guard canLeaveEditor?() ?? true else { return }
         cancelPendingNavigation()
         let generation = navigationGeneration
         let cancellation = DirectoryLoadCancellation()

@@ -183,6 +183,7 @@ extension FileBrowserModel {
     }
 
     func applySelection(_ selection: FileSelectionStateResult) {
+        guard canLeaveEditor?() ?? true else { return }
         if let edit = inlineNameEdit, !selection.selectedItemIDs.contains(edit.url) {
             // Selection moved off the inline-edit row (the user
             // clicked another row, right-clicked elsewhere,

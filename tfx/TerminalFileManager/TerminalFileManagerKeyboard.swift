@@ -15,17 +15,24 @@ extension TerminalFileManagerView {
             if shortcutStore.info(.openItem).matches(event) {
                 isQuickPreviewPresented = false
             }
-        } else if activeArea == .files,
-                  shortcutStore.info(.quickPreview).matches(event),
-                  let item = activeModel.primarySelectedItem,
-                  item.name != ".." {
-            isQuickPreviewPresented = true
+        }
+        if handleConfiguredShortcut(event) {
+            vimPending = ""
             return true
+        }
+        if activeArea == .files, !isQuickPreviewPresented,
+           let item = activeModel.primarySelectedItem, item.name != ".." {
+            if event.keyCode == 49 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                openEditorOrPreview()
+                return true
+            }
+            if shortcutStore.info(.quickPreview).matches(event) {
+                isQuickPreviewPresented = true
+                return true
+            }
         }
 
-        if handleConfiguredShortcut(event) {
-            return true
-        }
+        if handleVimKey(event) { return true }
 
         let unsupportedModifiers = event.modifierFlags.intersection([.command, .option, .control])
         guard unsupportedModifiers.isEmpty else { return false }

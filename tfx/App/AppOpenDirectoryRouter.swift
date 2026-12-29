@@ -65,7 +65,8 @@ final class AppOpenDirectoryDelegate: NSObject, NSApplicationDelegate {
     /// to finish (returning `.terminateLater` and replying
     /// later) or aborts the quit altogether.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        FileOperationRegistry.shared.handleApplicationTerminate(sender)
+        guard EditorSessionRegistry.closeAll() else { return .terminateCancel }
+        return FileOperationRegistry.shared.handleApplicationTerminate(sender)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

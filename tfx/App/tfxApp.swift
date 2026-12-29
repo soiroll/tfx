@@ -57,6 +57,7 @@ struct tfxApp: App {
         shortcutStore.reload(source: source)
         userCommandStore.reload(source: source)
         previewConfigurationStore.reload(source: source)
+        NotificationCenter.default.post(name: VimConfiguration.reloadNotification, object: nil)
     }
 #endif
 

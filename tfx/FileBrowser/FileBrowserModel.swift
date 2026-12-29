@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 
 final class FileBrowserModel: ObservableObject {
+    var canLeaveEditor: (() -> Bool)?
     @Published var currentDirectory = URL(fileURLWithPath: NSHomeDirectory())
     @Published var items: [FileItem] = [] {
         didSet {
