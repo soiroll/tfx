@@ -14,7 +14,10 @@ English | [日本語](README.ja.md)
 
 ## Features
 
-- Terminal-style file list UI
+- Terminal-style file list UI with Vim navigation, sortable column indicators, and POSIX permission display
+- Built-in Vim-style text editor (Space), configurable preview metadata, and multi-selection image previews
+- Persistent move/rename log and session-scoped Undo / Redo for safe moves
+- [File-management design and feature contracts](docs/file-management-vim-design.md)
 - Single folder tree rooted at `/`
 - Persistent pinned folders section
 - Home, Documents, and Downloads are pinned by default on first launch

@@ -30,10 +30,10 @@ tfx はアプリが再びアクティブになったタイミングでも `confi
 
 ## 現在の対応範囲
 
-`config.toml` は `[font]`、`[colors]`、`[opacity]`、`[startup]`、`[shortcuts]`、`[terminal]`、`[openWith]`、`[preview]`、`[preview.extensions]`、`[preview.markdown]`、`[[commands]]` に対応しています。最初の実装では、設定ローダーが受け付ける TOML を意図的に小さな範囲に絞っています。
+`config.toml` は `[font]`、`[colors]`、`[opacity]`、`[startup]`、`[shortcuts]`、`[terminal]`、`[openWith]`、`[preview]`、`[preview.extensions]`、`[preview.markdown]`、`[vim]`、`[fileOperations.history]`、`[[commands]]` に対応しています。最初の実装では、設定ローダーが受け付ける TOML を意図的に小さな範囲に絞っています。
 
 - トップレベルの `version = 1`
-- `[font]`、`[colors]`、`[opacity]`、`[startup]`、`[shortcuts]`、`[terminal]`、`[openWith]`、`[preview]`、`[preview.extensions]`、`[preview.markdown]`、`[[commands]]` テーブル
+- `[font]`、`[colors]`、`[opacity]`、`[startup]`、`[shortcuts]`、`[terminal]`、`[openWith]`、`[preview]`、`[preview.extensions]`、`[preview.markdown]`、`[vim]`、`[fileOperations.history]`、`[[commands]]` テーブル
 - ダブルクォートで囲んだ文字列
 - 数値のフォントサイズ
 - `"#RRGGBB"` 形式のカラー値
@@ -441,6 +441,25 @@ pdf = "/Applications/Preview.app"
 
 未設定の拡張子は通常の macOS デフォルトアプリ動作を使います。ディレクトリ、zip ナビゲーション、アーカイブ内部ファイルは既存の tfx 動作を維持します。
 
+### `[fileOperations.history]`
+
+```toml
+[fileOperations.history]
+enabled = true
+limit = 100
+```
+
+移動・名前変更の永続ログを制御します。`limit` は保持する操作数で、一括移動は1操作です。`enabled = false` では記録を停止し、既存ログを保持します。
+
+### `[vim]`
+
+```toml
+[vim]
+enabled = true
+```
+
+ファイル一覧の Vim キー操作を制御します。`false` でも Space から内蔵エディターを起動でき、エディターの Vim 操作は有効です。
+
 ### `[preview]`
 
 プレビュー動作を設定します。`default` は `[preview.extensions]` に未設定の拡張子へ適用されます。
@@ -448,11 +467,14 @@ pdf = "/Applications/Preview.app"
 ```toml
 [preview]
 default = "auto"
+infoItems = ["kind", "size", "dimensions", "location", "created", "modified", "accessed", "permissions", "signature"]
 ```
 
 | キー | 型 | デフォルト | 説明 |
 | --- | --- | --- | --- |
 | `default` | string | `"auto"` | 拡張子ごとの上書きがない場合のプレビューモードです。 |
+
+`infoItems` は情報欄の項目と順序です。省略すると上記の既定順、空配列 `[]` なら情報欄全体を非表示にします。`dimensions` は画像の元のピクセル寸法です。複数選択時は選択件数とファイル合計サイズを表示します。
 
 プレビューモード:
 

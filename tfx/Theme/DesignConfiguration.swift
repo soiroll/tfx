@@ -358,6 +358,16 @@ enum DesignConfigurationLoader {
     # rightFolder = "~/Downloads"
     # rightFolders = ["~/Downloads", "~/Documents"]
 
+    [fileOperations.history]
+    enabled = true
+    limit = 100
+
+    [vim]
+    enabled = true
+
+    [preview]
+    infoItems = ["kind", "size", "dimensions", "location", "created", "modified", "accessed", "permissions", "signature"]
+
     [shortcuts]
     reload = "cmd+r"
     openTerminal = "cmd+shift+t"

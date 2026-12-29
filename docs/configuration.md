@@ -37,12 +37,12 @@ Quit tfx before transferring the folder or changing `state.plist` manually. Copy
 
 `config.toml` supports `[font]`, `[colors]`, `[opacity]`, `[startup]`,
 `[shortcuts]`, `[terminal]`, `[openWith]`, `[preview]`,
-`[preview.extensions]`, `[preview.markdown]`, and `[[commands]]`. The
+`[preview.extensions]`, `[preview.markdown]`, `[vim]`, `[fileOperations.history]`, and `[[commands]]`. The
 configuration loaders intentionally accept a small TOML subset for these first
 slices:
 
 - Top-level `version = 1`
-- `[font]`, `[colors]`, `[opacity]`, `[startup]`, `[shortcuts]`, `[terminal]`, `[openWith]`, `[preview]`, `[preview.extensions]`, `[preview.markdown]`, and `[[commands]]` tables
+- `[font]`, `[colors]`, `[opacity]`, `[startup]`, `[shortcuts]`, `[terminal]`, `[openWith]`, `[preview]`, `[preview.extensions]`, `[preview.markdown]`, `[vim]`, `[fileOperations.history]`, and `[[commands]]` tables
 - String values in double quotes
 - Numeric font size values
 - Color values as `"#RRGGBB"`
@@ -510,6 +510,25 @@ Compound extension keys can be quoted:
 Unknown extensions keep the normal macOS default-app behavior. Directories,
 zip navigation, and archive-internal files keep their existing tfx behavior.
 
+### `[fileOperations.history]`
+
+```toml
+[fileOperations.history]
+enabled = true
+limit = 100
+```
+
+Controls the persistent move and rename log. `limit` is the number of retained operations, counting a batch as one operation. Disabling recording preserves the existing log.
+
+### `[vim]`
+
+```toml
+[vim]
+enabled = true
+```
+
+Controls Vim bindings in the file list. With `enabled = false`, Space still opens the built-in editor and its Vim controls remain available.
+
 ### `[preview]`
 
 Controls preview behavior. `default` applies when an extension is not listed in
@@ -518,11 +537,14 @@ Controls preview behavior. `default` applies when an extension is not listed in
 ```toml
 [preview]
 default = "auto"
+infoItems = ["kind", "size", "dimensions", "location", "created", "modified", "accessed", "permissions", "signature"]
 ```
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `default` | string | `"auto"` | Preview mode for extensions without an override. |
+
+`infoItems` controls the metadata fields and their order. Omitting the key uses the order above. An empty array (`[]`) hides the information area. `dimensions` displays the original pixel dimensions of an image. Multiple selections display their count and total file size.
 
 Preview modes:
 
