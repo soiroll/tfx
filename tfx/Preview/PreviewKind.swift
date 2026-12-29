@@ -23,7 +23,7 @@ enum PreviewKind {
             self = .csv
         } else if extensionName == "json" {
             self = .json
-        } else if Self.plainTextExtensions.contains(extensionName) {
+        } else if Self.plainTextExtensions.contains(extensionName) || PreviewSyntaxColors.extensions.contains(extensionName) {
             self = .text
         } else {
             let type = UTType(filenameExtension: extensionName)
@@ -37,9 +37,7 @@ enum PreviewKind {
         }
     }
 
-    /// Extensions routed to the built-in plain-text preview. Limited to
-    /// common config and log formats so we do not steal Quick Look's
-    /// syntax-highlighted source-code rendering for `.swift`, `.py`, etc.
+    /// Config and log formats routed to the built-in plain-text preview.
     nonisolated private static let plainTextExtensions: Set<String> = [
         "toml",
         "yaml", "yml",

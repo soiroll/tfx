@@ -140,6 +140,25 @@ enum MarkdownHTMLRenderer {
             } else if let orderedListBody = orderedListItemBody(for: line) {
                 flushParagraph()
                 appendListItem(orderedListBody, kind: .ordered)
+            } else if line.hasPrefix("> [!"), let end = line.firstIndex(of: "]") {
+                flushParagraph()
+                flushList()
+                let title = String(line[line.index(line.startIndex, offsetBy: 4)..<end])
+                let allowed = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+                if allowed.contains(title.uppercased()) {
+                    var body: [String] = []
+                    let trailing = String(line[line.index(after: end)...]).trimmingCharacters(in: .whitespaces)
+                    if !trailing.isEmpty { body.append(trailing) }
+                    index += 1
+                    while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                        let quoted = lines[index].trimmingCharacters(in: .whitespaces)
+                        body.append(String(quoted.dropFirst()).trimmingCharacters(in: .whitespaces))
+                        index += 1
+                    }
+                    html.append("<blockquote class=\"callout\"><strong>\(MarkdownInlineHTML.escapeHTML(title.capitalized))</strong><p>\(MarkdownInlineHTML.inlineHTML(body.joined(separator: " "), baseDirectory: baseDirectory, budget: budget))</p></blockquote>")
+                    continue
+                }
+                html.append("<blockquote>\(MarkdownInlineHTML.inlineHTML(String(line.dropFirst(2)), baseDirectory: baseDirectory, budget: budget))</blockquote>")
             } else if line.hasPrefix("> ") {
                 flushParagraph()
                 flushList()

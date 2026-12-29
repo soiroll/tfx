@@ -26,17 +26,7 @@ struct QuickPreviewOverlay: View {
     @ViewBuilder
     private var content: some View {
         if items.count > 1 {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(items) { item in
-                        Label(item.name, systemImage: item.isDirectory ? "folder" : "doc")
-                            .lineLimit(1)
-                    }
-                }
-                .font(design.fonts.swiftUIFont(for: .previewCode))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-            }
+            PreviewPane(urls: items.map(\.url), directoryURLs: Set(items.filter(\.isDirectory).map { $0.url.standardizedFileURL }))
         } else if let item = items.first, item.isDirectory {
             QuickPreviewFolderListing(url: item.url)
         } else if let item = items.first {
@@ -50,9 +40,10 @@ struct QuickPreviewOverlay: View {
 
 }
 
-private struct QuickPreviewFolderListing: View {
+struct QuickPreviewFolderListing: View {
     let url: URL
     @State private var entries: [String] = []
+    @State private var loadID = UUID()
     @State private var message: String?
 
     var body: some View {
@@ -71,12 +62,16 @@ private struct QuickPreviewFolderListing: View {
             .padding(14)
         }
         .task(id: url) {
+            let request = UUID()
+            loadID = request
+            entries = []
+            message = nil
             let path = url
             let result = await Task.detached(priority: .utility) { () -> (entries: [String], message: String?) in
                 guard let enumerator = FileManager.default.enumerator(
                     at: path,
                     includingPropertiesForKeys: [.isDirectoryKey],
-                    options: [.skipsHiddenFiles]
+                    options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
                 ) else { return ([], "(empty folder)") }
                 var urls: [URL] = []
                 var wasCapped = false
@@ -88,10 +83,7 @@ private struct QuickPreviewFolderListing: View {
                     urls.append(entry)
                 }
                 let sorted = urls.sorted {
-                    let left = (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    let right = (try? $1.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    if left != right { return left }
-                    return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+                    $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
                 }
                 let limit = 500
                 let names = sorted.prefix(limit).map { value in
@@ -101,6 +93,8 @@ private struct QuickPreviewFolderListing: View {
                 if names.isEmpty { return ([], "(empty folder)") }
                 return (names, wasCapped || sorted.count > limit ? "… first \(limit) entries shown" : nil)
             }.value
+            guard !Task.isCancelled else { return }
+            guard loadID == request else { return }
             entries = result.entries
             message = result.message
         }

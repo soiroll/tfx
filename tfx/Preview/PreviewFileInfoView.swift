@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import Security
+import ImageIO
 import SwiftUI
 
 struct PreviewFileInfo: Equatable, Sendable {
@@ -13,6 +14,7 @@ struct PreviewFileInfo: Equatable, Sendable {
     let accessed: String
     let permissions: String
     let signature: String
+    var dimensions: String = "-"
 
     static let loading = PreviewFileInfo(
         name: String(localized: "Loading"),
@@ -30,7 +32,9 @@ struct PreviewFileInfo: Equatable, Sendable {
 struct PreviewFileInfoView: View {
     let url: URL
     var isDirectory = false
+    var items = PreviewConfiguration.InfoItem.allCases
     @State private var info = PreviewFileInfo.loading
+    @State private var loadID = UUID()
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
 
@@ -52,14 +56,9 @@ struct PreviewFileInfoView: View {
                 alignment: .leading,
                 spacing: 4
             ) {
-                infoRow("Kind", info.kind)
-                infoRow("Size", info.size)
-                infoRow(isDirectory ? "Path" : "Where", info.location)
-                infoRow("Created", info.created)
-                infoRow("Modified", info.modified)
-                infoRow("Accessed", info.accessed)
-                infoRow("Permission", info.permissions)
-                infoRow("Signature", info.signature)
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    infoRow(label(for: item), value(for: item))
+                }
             }
             .font(design.fonts.swiftUIFont(for: .caption))
         }
@@ -68,10 +67,40 @@ struct PreviewFileInfoView: View {
         .foregroundStyle(theme.fileForeground)
         .background(theme.statusLineBackground.opacity(design.opacity.background))
         .task(id: "\(url.standardizedFileURL.path)|\(isDirectory)") {
+            let request = UUID()
+            loadID = request
             info = .loading
             let nextInfo = await PreviewFileInfoLoader.load(for: url, isDirectory: isDirectory)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadID == request else { return }
             info = nextInfo
+        }
+    }
+
+    private func label(for item: PreviewConfiguration.InfoItem) -> LocalizedStringResource {
+        switch item {
+        case .kind: "Kind"
+        case .size: "Size"
+        case .dimensions: "寸法"
+        case .location: isDirectory ? "Path" : "Where"
+        case .created: "Created"
+        case .modified: "Modified"
+        case .accessed: "Accessed"
+        case .permissions: "Permission"
+        case .signature: "Signature"
+        }
+    }
+
+    private func value(for item: PreviewConfiguration.InfoItem) -> String {
+        switch item {
+        case .kind: info.kind
+        case .size: info.size
+        case .dimensions: info.dimensions
+        case .location: info.location
+        case .created: info.created
+        case .modified: info.modified
+        case .accessed: info.accessed
+        case .permissions: info.permissions
+        case .signature: info.signature
         }
     }
 
@@ -142,8 +171,17 @@ enum PreviewFileInfoLoader {
             modified: FileDisplayTextCache.shared.dateText(for: values?.contentModificationDate),
             accessed: FileDisplayTextCache.shared.dateText(for: values?.contentAccessDate),
             permissions: permissions,
-            signature: signature
+            signature: signature,
+            dimensions: imageDimensions(for: url)
         )
+    }
+
+    nonisolated private static func imageDimensions(for url: URL) -> String {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+              let height = properties[kCGImagePropertyPixelHeight] as? NSNumber else { return "-" }
+        return "\(width.intValue) × \(height.intValue)"
     }
 
     nonisolated private static func sizeText(byteCount: Int64?, isDirectory: Bool) -> String {
@@ -159,19 +197,8 @@ enum PreviewFileInfoLoader {
             return "-"
         }
 
-        return "\(modeText(permissions))  \(String(format: "%03o", permissions & 0o777))"
-    }
-
-    nonisolated private static func modeText(_ permissions: Int) -> String {
-        let triplets = [
-            (permissions & 0o400, permissions & 0o200, permissions & 0o100),
-            (permissions & 0o040, permissions & 0o020, permissions & 0o010),
-            (permissions & 0o004, permissions & 0o002, permissions & 0o001)
-        ]
-
-        return triplets.map { read, write, execute in
-            "\(read == 0 ? "-" : "r")\(write == 0 ? "-" : "w")\(execute == 0 ? "-" : "x")"
-        }.joined()
+        let formatted = POSIXPermissionDisplay.format(mode: permissions)
+        return "\(formatted.permissions)  \(formatted.mode)"
     }
 
     nonisolated private static func signatureText(for url: URL) -> String {

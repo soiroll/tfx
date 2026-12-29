@@ -11,10 +11,7 @@ struct PreviewPane: View {
     let urls: [URL]
     var directoryURLs: Set<URL> = []
     var showsFileInfo = true
-    @State private var selectedPreviewURLs: Set<URL> = []
-    @State private var visibleMultiPreviewURLs: Set<URL> = []
-    @State private var activeMultiPreviewURLs: Set<URL> = []
-    @State private var isPrimaryPreviewReady = false
+    @State private var readyPrimaryPreviewID: String?
     @State private var approvedExternalImageSelection: [URL]?
     private var allowsExternalImages: Bool {
         approvedExternalImageSelection == urls.map(\.standardizedFileURL)
@@ -25,7 +22,6 @@ struct PreviewPane: View {
     /// appears for files in this set.
     @State private var markdownURLsWithExternalImages: Set<URL> = []
     @PortableStorage("Preview.showsRawSource") private var showsRawSource = false
-    private let maxActiveMultiPreviews = 3
     private let primaryPreviewDelayNanoseconds: UInt64 = 120_000_000
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
@@ -52,38 +48,32 @@ struct PreviewPane: View {
                         primaryPreview(for: url)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        Spacer(minLength: 0)
+                        QuickPreviewFolderListing(url: url)
                     }
-                    if showsFileInfo && !shouldHideFileInfo(for: url) {
-                        PreviewFileInfoView(url: url, isDirectory: isDirectory(url))
+                    if showsFileInfo && !previewConfigurationStore.configuration.infoItems.isEmpty {
+                        PreviewFileInfoView(url: url, isDirectory: isDirectory(url), items: previewConfigurationStore.configuration.infoItems)
                     }
                 }
             } else if !urls.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(urls, id: \.self) { url in
-                            MultiPreviewItem(
-                                url: url,
-                                isDirectory: isDirectory(url),
-                                isSelected: selectedPreviewURLs.contains(url.standardizedFileURL),
-                                isPreviewActive: activeMultiPreviewURLs.contains(url.standardizedFileURL),
-                                selectedURLs: $selectedPreviewURLs,
-                                requestPreview: {
-                                    requestMultiPreview(for: url)
-                                },
-                                releasePreview: {
-                                    releaseMultiPreview(for: url)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(urls, id: \.self) { url in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(url.lastPathComponent)
+                                        .textSelection(.enabled)
+                                    if !isDirectory(url) && PreviewImage.supports(url) {
+                                        PreviewImage(url: url)
+                                    }
                                 }
-                            ) {
-                                preview(for: url)
-                            } info: {
-                                if showsFileInfo && !shouldHideFileInfo(for: url) {
-                                    PreviewFileInfoView(url: url, isDirectory: isDirectory(url))
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
+                        .padding(10)
                     }
-                    .padding(10)
+                    if showsFileInfo && !previewConfigurationStore.configuration.infoItems.isEmpty {
+                        PreviewSelectionInfo(urls: urls, directoryURLs: directoryURLs)
+                    }
                 }
             } else {
                 VStack(spacing: 8) {
@@ -100,7 +90,6 @@ struct PreviewPane: View {
             resetPreviewStateAfterViewUpdate()
         }
         .onChange(of: directoryURLs) {
-            updateActiveMultiPreviews()
             resetPrimaryPreviewAfterViewUpdate()
         }
         .onChange(of: showsRawSource) {
@@ -151,60 +140,31 @@ struct PreviewPane: View {
 
     @ViewBuilder
     private func primaryPreview(for url: URL) -> some View {
-        if isPrimaryPreviewReady {
+        let requestID = primaryPreviewTaskID(for: url)
+        if readyPrimaryPreviewID == requestID {
             preview(for: url)
         } else {
             DeferredPreviewPlaceholder(url: url)
                 .task(id: primaryPreviewTaskID(for: url)) {
                     try? await Task.sleep(nanoseconds: primaryPreviewDelayNanoseconds)
                     guard !Task.isCancelled else { return }
-                    isPrimaryPreviewReady = true
+                    readyPrimaryPreviewID = requestID
                 }
         }
     }
 
-    private func requestMultiPreview(for url: URL) {
-        Task { @MainActor in
-            await Task.yield()
-            guard urls.contains(url) else { return }
-            visibleMultiPreviewURLs.insert(url.standardizedFileURL)
-            updateActiveMultiPreviews()
-        }
-    }
-
-    private func releaseMultiPreview(for url: URL) {
-        Task { @MainActor in
-            await Task.yield()
-            visibleMultiPreviewURLs.remove(url.standardizedFileURL)
-            updateActiveMultiPreviews()
-        }
-    }
-
-    private func updateActiveMultiPreviews() {
-        activeMultiPreviewURLs = Set(
-            urls.lazy
-                .map(\.standardizedFileURL)
-                .filter { visibleMultiPreviewURLs.contains($0) && !directoryURLs.contains($0) }
-                .prefix(maxActiveMultiPreviews)
-        )
-    }
-
     private func resetPreviewStateAfterViewUpdate() {
-        let availableURLs = Set(urls.map(\.standardizedFileURL))
         Task { @MainActor in
             await Task.yield()
-            isPrimaryPreviewReady = false
+            readyPrimaryPreviewID = nil
             approvedExternalImageSelection = nil
-            selectedPreviewURLs = selectedPreviewURLs.intersection(availableURLs)
-            visibleMultiPreviewURLs = visibleMultiPreviewURLs.intersection(availableURLs)
-            updateActiveMultiPreviews()
         }
     }
 
     private func resetPrimaryPreviewAfterViewUpdate() {
         Task { @MainActor in
             await Task.yield()
-            isPrimaryPreviewReady = false
+            readyPrimaryPreviewID = nil
             approvedExternalImageSelection = nil
         }
     }
@@ -344,7 +304,7 @@ struct PreviewPane: View {
     }
 
     private var shouldShowPreviewControls: Bool {
-        anyURLSupportsRawSourceToggle || shouldShowExternalImageButton
+        urls.count == 1 && (anyURLSupportsRawSourceToggle || shouldShowExternalImageButton)
     }
 
     private var toggleHelpText: Text {
@@ -375,15 +335,6 @@ struct PreviewPane: View {
     private func shouldShowRawSource(for url: URL) -> Bool {
         showsRawSource &&
             Self.supportsRawSourceToggle(url, mode: previewMode(for: url))
-    }
-
-    /// Suppress the file-info strip when the rendered Markdown/HTML view is
-    /// taking over the pane. The strip reappears in source mode so the user
-    /// keeps file metadata visible while reading raw text.
-    private func shouldHideFileInfo(for url: URL) -> Bool {
-        guard !isDirectory(url) else { return false }
-        guard !isForcedTextOrNoPreview(for: url) else { return false }
-        return !shouldShowRawSource(for: url) && Self.supportsRawSourceToggle(url)
     }
 
     private func previewMode(for url: URL) -> PreviewConfiguration.Mode {

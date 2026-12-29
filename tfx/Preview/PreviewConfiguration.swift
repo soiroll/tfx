@@ -16,6 +16,11 @@ struct PreviewConfiguration: Equatable {
         case never
     }
 
+    enum InfoItem: String, CaseIterable, Equatable {
+        case kind, size, dimensions, location, created, modified, accessed, permissions, signature
+    }
+
+    var infoItems: [InfoItem] = InfoItem.allCases
     var defaultMode: Mode = .auto
     var extensionModes: [String: Mode] = [:]
     var markdownExternalImages: ExternalImagePolicy = .button
@@ -115,7 +120,19 @@ enum PreviewConfigurationLoader {
                     }
                 }
             case "preview":
-                if key == "default" {
+                if key == "infoItems" {
+                    guard value.hasPrefix("["), value.hasSuffix("]") else {
+                        throw PreviewConfigurationError.invalidAssignment(line: lineNumber)
+                    }
+                    let body = value.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+                    configuration.infoItems = try body.isEmpty ? [] : body.split(separator: ",").map {
+                        let name = try parseString($0.trimmingCharacters(in: .whitespaces), line: lineNumber)
+                        guard let item = PreviewConfiguration.InfoItem(rawValue: name) else {
+                            throw PreviewConfigurationError.invalidAssignment(line: lineNumber)
+                        }
+                        return item
+                    }
+                } else if key == "default" {
                     configuration.defaultMode = try parseMode(value, line: lineNumber)
                 }
             case "preview.extensions":

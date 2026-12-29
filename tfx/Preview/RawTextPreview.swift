@@ -47,6 +47,7 @@ struct RawTextPreview: NSViewRepresentable {
     let url: URL
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -66,6 +67,7 @@ struct RawTextPreview: NSViewRepresentable {
             textView.drawsBackground = false
             textView.backgroundColor = .clear
             textView.textColor = NSColor(theme.fileForeground)
+            PreviewSyntaxColors.apply(to: textView, url: url, dark: colorScheme == .dark)
         }
 
         guard context.coordinator.currentURL != url else { return }
@@ -101,6 +103,7 @@ struct RawTextPreview: NSViewRepresentable {
                     return
                 }
                 textView.string = text
+                PreviewSyntaxColors.apply(to: textView, url: targetURL, dark: textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
                 textView.scroll(.zero)
             }
         }

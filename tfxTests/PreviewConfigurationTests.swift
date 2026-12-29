@@ -140,5 +140,21 @@ struct PreviewConfigurationTests {
             """)
         }
     }
+    @Test
+    func informationItemsPreserveConfiguredOrderAndAllowEmpty() throws {
+        let configured = try PreviewConfigurationLoader.parse("[preview]\ninfoItems = [\"dimensions\", \"size\"]")
+        #expect(configured.infoItems == [.dimensions, .size])
+        let empty = try PreviewConfigurationLoader.parse("[preview]\ninfoItems = []")
+        #expect(empty.infoItems.isEmpty)
+        #expect(PreviewConfiguration.default.infoItems.prefix(3) == [.kind, .size, .dimensions])
+    }
+
+    @Test
+    func invalidInformationItemIsReported() {
+        #expect(throws: PreviewConfigurationError.self) {
+            _ = try PreviewConfigurationLoader.parse("[preview]\ninfoItems = [\"unknown\"]")
+        }
+    }
+
 }
 #endif

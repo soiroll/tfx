@@ -71,6 +71,17 @@ enum MarkdownHTMLDocument {
           border-left: 3px solid color-mix(in srgb, CanvasText 35%, Canvas);
           color: color-mix(in srgb, CanvasText 75%, Canvas);
         }
+        .callout {
+          border-left-color: #0969da;
+          padding: 8px 14px;
+          background: color-mix(in srgb, #0969da 6%, Canvas);
+        }
+        .callout > strong { color: #0969da; }
+        .callout > p { margin-bottom: 0; }
+        @media (prefers-color-scheme: dark) {
+          .callout { border-left-color: #58a6ff; }
+          .callout > strong { color: #58a6ff; }
+        }
         hr {
           height: 1px;
           margin: 1.4em 0;
