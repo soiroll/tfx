@@ -3,6 +3,7 @@ import SwiftUI
 
 struct FilePaneStatusLine: View {
     @ObservedObject var model: FileBrowserModel
+    @ObservedObject private var operationHistory = FileOperationHistoryPresentation.shared
     let isKeyboardTarget: Bool
     let activate: () -> Void
     /// True after the model has been loading long enough that a hint is
@@ -70,6 +71,28 @@ struct FilePaneStatusLine: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
             }
+            Menu {
+                Button("Undo File Operation") { model.undoFileOperation() }
+                    .disabled(!operationHistory.canUndo)
+                Button("Redo File Operation") { model.redoFileOperation() }
+                    .disabled(!operationHistory.canRedo)
+                Text(operationHistory.status)
+                if let logError = operationHistory.logError {
+                    Divider()
+                    Text("Operation log failed: \(logError)")
+                    Button("Dismiss log warning") { operationHistory.logError = nil }
+                }
+            } label: {
+                if operationHistory.logError != nil {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else {
+                    Image(systemName: operationHistory.canUndo ? "arrow.uturn.backward" : "arrow.uturn.backward.circle")
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(operationHistory.logError.map { "Operation log failed: \($0)" } ?? operationHistory.status)
             primarySelectionText
                 .lineLimit(1)
                 .truncationMode(.middle)

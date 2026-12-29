@@ -32,7 +32,8 @@ extension FileBrowserModel {
             return FileOperationRequest(
                 sourceURL: source,
                 destinationURL: destinationURL,
-                shouldReplaceDestination: false
+                shouldReplaceDestination: false,
+                requestedDestinationURL: destination.appendingPathComponent(source.lastPathComponent)
             )
         }
 
@@ -77,6 +78,10 @@ extension FileBrowserModel {
 
         FileOperationRegistry.shared.enqueue { [weak self] in
             DispatchQueue.main.async { viewModel.setState(.running) }
+            let parentStamps = requests.map { request in
+                (SafeFileCopier.currentStamp(request.sourceURL.deletingLastPathComponent()),
+                 SafeFileCopier.currentStamp(request.destinationURL.deletingLastPathComponent()))
+            }
             var errors: [String] = []
             var hasUnknownState = false
             var unknownSources = Set<URL>()
@@ -90,6 +95,7 @@ extension FileBrowserModel {
             var cancelledDuringPreflight = false
             for request in requests {
                 if progress.isCancelled { break }
+                if request.isSkipped { requestSizes.append(0); continue }
                 let source = request.sourceURL
                 let scoped = source.startAccessingSecurityScopedResource()
                 defer {
@@ -116,11 +122,16 @@ extension FileBrowserModel {
                 }
             }
             if cancelledDuringPreflight || progress.isCancelled {
+                let logError = shouldRemoveSource ? FileOperationLog.write(kind: "move", items: requests.map {
+                    .init(source: $0.sourceURL.path, requestedDestination: $0.requestedDestinationURL.path,
+                          actualDestination: nil, conflict: $0.shouldReplaceDestination ? "replace" : ($0.requestedDestinationURL == $0.destinationURL ? "none" : "rename"), result: "cancelled")
+                }, result: "cancelled") : nil
                 DispatchQueue.main.async { [weak self] in
                     viewModel.setItemResults(requests.map {
                         FileOperationItemResult(sourceURL: $0.sourceURL, destinationURL: $0.destinationURL,
                             outcome: .notMoved, message: nil)
                     })
+                    if let logError { self?.showFileOperationLogError(logError) }
                     viewModel.finish(state: .cancelled, errors: [])
                     FileOperationRegistry.shared.unregister(viewModel)
                     self?.activeOperations.removeAll { $0 === viewModel }
@@ -140,6 +151,7 @@ extension FileBrowserModel {
 
             for (requestIndex, request) in requests.enumerated() {
                 if progress.isCancelled { break }
+                if request.isSkipped { continue }
                 let source = request.sourceURL
                 let destURL = request.destinationURL
                 progress.fileURL = source
@@ -225,6 +237,33 @@ extension FileBrowserModel {
                 return FileOperationItemResult(sourceURL: request.sourceURL, destinationURL: request.destinationURL,
                     outcome: outcome, message: itemErrors[request.sourceURL])
             }
+            let operationResult: String
+            if hasUnknownState { operationResult = "unknown" }
+            else if !added.isEmpty && (!errors.isEmpty || progress.isCancelled || requests.contains(where: \.isSkipped)) { operationResult = "partialSuccess" }
+            else if !errors.isEmpty { operationResult = "failed" }
+            else if progress.isCancelled { operationResult = "cancelled" }
+            else if requests.allSatisfy(\.isSkipped) { operationResult = "skipped" }
+            else { operationResult = "completed" }
+            let receipts = requests.enumerated().compactMap { index, request -> FileOperationHistory.Receipt? in
+                guard removed.contains(request.sourceURL), !request.shouldReplaceDestination else { return nil }
+                return FileOperationHistory.receipt(source: request.sourceURL, destination: request.destinationURL,
+                    before: request.expectedSource, sourceParent: parentStamps[index].0, destinationParent: parentStamps[index].1)
+            }
+            if !added.isEmpty || hasUnknownState {
+                FileOperationHistory.shared.record(receipts, eligible: shouldRemoveSource && !hasUnknownState && receipts.count == added.count)
+            }
+            let logError = shouldRemoveSource ? FileOperationLog.write(kind: "move", items: requests.map { request in
+                let result: String
+                if request.isSkipped { result = "skipped" }
+                else if unknownSources.contains(request.sourceURL) { result = "unknown" }
+                else if removed.contains(request.sourceURL) { result = "moved" }
+                else if added.contains(request.destinationURL) { result = "copied" }
+                else if itemErrors[request.sourceURL] != nil { result = "failed" }
+                else { result = progress.isCancelled ? "cancelled" : "skipped" }
+                return .init(source: request.sourceURL.path, requestedDestination: request.requestedDestinationURL.path,
+                    actualDestination: !request.isSkipped && added.contains(request.destinationURL) ? request.destinationURL.path : nil,
+                    conflict: request.isSkipped ? "skip" : (request.shouldReplaceDestination ? "replace" : (request.requestedDestinationURL == request.destinationURL ? "none" : "rename")), result: result)
+            }, result: operationResult) : nil
             let finalErrors = errors
             let unknown = hasUnknownState
             let completedAdded = added
@@ -235,12 +274,13 @@ extension FileBrowserModel {
                 // operation started meanwhile keeps its own.
                 let state: FileOperationProgressViewModel.State
                 if unknown { state = .unknown }
-                else if !completedAdded.isEmpty && (!finalErrors.isEmpty || progress.isCancelled) { state = .partialSuccess }
+                else if !completedAdded.isEmpty && (!finalErrors.isEmpty || progress.isCancelled || requests.contains(where: \.isSkipped)) { state = .partialSuccess }
                 else if !finalErrors.isEmpty { state = .failed }
                 else if progress.isCancelled { state = .cancelled }
                 else { state = .completed }
                 FileOperationNotifier.notifyDirectoriesChanged(Array(affectedDirectories),
                     removedURLs: completedRemoved, originModelID: originModelID)
+                if let logError { self?.showFileOperationLogError(logError) }
                 viewModel.setItemResults(itemResults)
                 viewModel.finish(state: state, errors: finalErrors)
                 FileOperationRegistry.shared.unregister(viewModel)

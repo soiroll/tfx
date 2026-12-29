@@ -125,14 +125,18 @@ struct FileOperationRequest {
     let sourceURL: URL
     let destinationURL: URL
     let shouldReplaceDestination: Bool
+    let isSkipped: Bool
+    let requestedDestinationURL: URL
     let expectedReplacement: SafeFileCopier.FileStamp?
     let expectedSource: SafeFileCopier.FileStamp?
 
     init(sourceURL: URL, destinationURL: URL, shouldReplaceDestination: Bool,
          expectedReplacement: SafeFileCopier.FileStamp? = nil,
-         expectedSource: SafeFileCopier.FileStamp? = nil) {
+         expectedSource: SafeFileCopier.FileStamp? = nil, requestedDestinationURL: URL? = nil, isSkipped: Bool = false) {
         self.sourceURL = sourceURL
         self.destinationURL = destinationURL
+        self.isSkipped = isSkipped
+        self.requestedDestinationURL = requestedDestinationURL ?? destinationURL
         self.shouldReplaceDestination = shouldReplaceDestination
         self.expectedReplacement = expectedReplacement
         self.expectedSource = expectedSource ?? SafeFileCopier.currentStamp(sourceURL)

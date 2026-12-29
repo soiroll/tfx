@@ -16,6 +16,7 @@ extension FileBrowserModel {
             // into an `NSAlert`-hosted text field and presses OK,
             // then we create the folder with that name.
             guard let result = try FileBrowserFileOperations.createFolder(in: targetDirectory) else { return }
+            FileOperationHistory.shared.invalidate("Creating a folder cannot be undone.")
             let folderURL = result.folderURL
             refreshFolderChildren(targetDirectory)
             if self.currentDirectory.standardizedFileURL == targetDirectory {
@@ -35,6 +36,7 @@ extension FileBrowserModel {
 
         do {
             guard let result = try FileBrowserFileOperations.createFile(named: DefaultPlaceholderNames.untitledFileName(), in: currentDirectory) else { return }
+            FileOperationHistory.shared.invalidate("Creating a file cannot be undone.")
             updateCurrentDirectoryItems(adding: [result.fileURL], selecting: [result.fileURL])
             notifyDirectoriesChanged([result.affectedDirectory])
             beginInlineNameEdit(url: result.fileURL, mode: .newItem)
@@ -118,16 +120,41 @@ extension FileBrowserModel {
 
         inlineNameEdit = nil
         performFileMutation {
+            let before = SafeFileCopier.currentStamp(item.url)
+            let parent = SafeFileCopier.currentStamp(item.url.deletingLastPathComponent())
+            let requested = item.url.deletingLastPathComponent().appendingPathComponent(trimmed)
             let outcome = Result { try FileBrowserFileOperations.rename(item, to: trimmed) }
+            var logError: String?
+            switch outcome {
+            case .success(let result):
+                if let result {
+                    let receipt = FileOperationHistory.receipt(source: result.sourceURL, destination: result.destinationURL,
+                        before: before, sourceParent: parent, destinationParent: parent)
+                    FileOperationHistory.shared.record(receipt.map { [$0] } ?? [], eligible: receipt != nil)
+                    logError = FileOperationLog.write(kind: "rename", items: [
+                        .init(source: item.url.path, requestedDestination: requested.path,
+                              actualDestination: result.destinationURL.path,
+                              conflict: result.destinationURL == requested ? "none" : "rename", result: "moved")
+                    ], result: "completed")
+                }
+            case .failure:
+                logError = FileOperationLog.write(kind: "rename", items: [
+                    .init(source: item.url.path, requestedDestination: requested.path,
+                          actualDestination: nil, conflict: "none", result: "failed")
+                ], result: "failed")
+            }
+            let completedLogError = logError
             DispatchQueue.main.async {
                 switch outcome {
                 case .success(let result):
                     guard let result else { return }
+                    if let completedLogError { self.showFileOperationLogError(completedLogError) }
                     self.refreshFolderChildren(result.affectedDirectory)
                     self.updateCurrentDirectoryItems(adding: [result.destinationURL], removing: [result.sourceURL], selecting: [result.destinationURL])
                     self.notifyDirectoriesChanged([result.affectedDirectory], removedURLs: [result.sourceURL])
                 case .failure(let error):
                     self.show(error)
+                    if let completedLogError { self.showFileOperationLogError(completedLogError) }
                 }
             }
         }
@@ -159,10 +186,12 @@ extension FileBrowserModel {
                 switch outcome {
                 case .success(let result):
                     guard let result else { return }
+                    FileOperationHistory.shared.invalidate("Moving items to Trash cannot be undone.")
                     for directory in result.affectedDirectories { self.refreshFolderChildren(directory) }
                     self.updateCurrentDirectoryItems(removing: result.removedURLs)
                     self.notifyDirectoriesChanged(Array(result.affectedDirectories), removedURLs: result.removedURLs)
                 case .failure(let error):
+                    FileOperationHistory.shared.invalidate("A Trash operation may have changed files and cannot be undone.")
                     self.show(error)
                     if directories.contains(self.currentDirectory.standardizedFileURL) { self.reload() }
                     self.notifyDirectoriesChanged(Array(directories))
@@ -217,6 +246,7 @@ extension FileBrowserModel {
                 switch outcome {
                 case let .success(result):
                     guard let result else { return }
+                    FileOperationHistory.shared.invalidate("Creating an archive cannot be undone.")
                     self.updateCurrentDirectoryItems(
                         adding: [result.archiveURL],
                         selecting: [result.archiveURL]
@@ -249,6 +279,7 @@ extension FileBrowserModel {
                 switch outcome {
                 case let .success(result):
                     guard let result else { return }
+                    FileOperationHistory.shared.invalidate("Extracting an archive cannot be undone.")
                     self.refreshFolderChildren(directory)
                     self.updateCurrentDirectoryItems(
                         adding: [result.extractedURL],

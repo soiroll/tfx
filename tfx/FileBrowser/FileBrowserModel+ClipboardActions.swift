@@ -163,13 +163,42 @@ extension FileBrowserModel {
         operation.destinationURLs = [directory]
         activeOperations.append(operation)
         queue.addOperation {
-            let result = Result { try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: directory, progress: operation.progress) }
+            var plannedRequests: [FileOperationRequest] = []
+            let result = Result {
+                try FileBrowserFileOperations.pasteOperationPlan(clipboard, into: directory, progress: operation.progress) {
+                    plannedRequests = $0
+                }
+            }
+            let requests = plannedRequests
             DispatchQueue.main.async {
-                defer { FileOperationRegistry.shared.endPreparation() }
+                var logsDiscard = false
+                defer { if !logsDiscard { FileOperationRegistry.shared.endPreparation() } }
                 func discard(_ state: FileOperationProgressViewModel.State, errors: [String] = []) {
                     operation.finish(state: state, errors: errors)
                     self.activeOperations.removeAll { $0 === operation }
                     onDiscard?()
+                    guard case .move = clipboard.operation else { return }
+                    logsDiscard = true
+                    let result: String
+                    if case .failed = state { result = "failed" } else { result = "cancelled" }
+                    queue.addOperation {
+                        let items = clipboard.urls.map { source in
+                            let request = requests.first { $0.sourceURL == source }
+                            let requested = directory.appendingPathComponent(source.lastPathComponent)
+                            let conflict: String
+                            if request?.isSkipped == true { conflict = "skip" }
+                            else if request?.shouldReplaceDestination == true { conflict = "replace" }
+                            else if let request, request.destinationURL != requested { conflict = "rename" }
+                            else { conflict = "none" }
+                            return FileOperationLog.Item(source: source.path, requestedDestination: requested.path,
+                                actualDestination: nil, conflict: conflict, result: request?.isSkipped == true ? "skipped" : result)
+                        }
+                        let logError = FileOperationLog.write(kind: "move", items: items, result: result)
+                        DispatchQueue.main.async {
+                            FileOperationRegistry.shared.endPreparation()
+                            if let logError { self.showFileOperationLogError(logError) }
+                        }
+                    }
                 }
                 guard !FileOperationRegistry.shared.isTerminating, !operation.progress.isCancelled else {
                     discard(.cancelled)
@@ -200,6 +229,7 @@ extension FileBrowserModel {
         let baseName = DefaultPlaceholderNames.clipboardBaseName()
         do {
             let fileURL = try FileBrowserClipboardContent.writeFile(source, in: directory, baseName: baseName)
+            FileOperationHistory.shared.invalidate("Creating a file from the clipboard cannot be undone.")
             refreshFolderChildren(directory)
             updateCurrentDirectoryItems(
                 adding: [fileURL],

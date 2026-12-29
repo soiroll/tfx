@@ -326,7 +326,8 @@ enum FileBrowserFileOperations {
         )
     }
 
-    static func pasteOperationPlan(_ clipboard: FileClipboard, into targetDirectory: URL, progress: Progress? = nil) throws -> FilePasteOperationPlan? {
+    static func pasteOperationPlan(_ clipboard: FileClipboard, into targetDirectory: URL, progress: Progress? = nil,
+                                   onPlannedRequests: (([FileOperationRequest]) -> Void)? = nil) throws -> FilePasteOperationPlan? {
         let targetScoped = targetDirectory.startAccessingSecurityScopedResource()
         defer { if targetScoped { targetDirectory.stopAccessingSecurityScopedResource() } }
         guard ZipArchiveBrowser.location(for: targetDirectory) == nil else {
@@ -334,6 +335,7 @@ enum FileBrowserFileOperations {
         }
 
         var requests: [FileOperationRequest] = []
+        defer { onPlannedRequests?(requests) }
         var affectedDirectories: Set<URL> = [targetDirectory.standardizedFileURL]
         var batchConflictResolution: ConflictResolution?
         var claimedDestinations = Set<String>()
@@ -356,7 +358,14 @@ enum FileBrowserFileOperations {
             // instead of failing the whole paste. `attributesOfItem`
             // is lstat-based, so a symlink whose target is gone
             // still counts as present and stays copyable.
-            guard let expectedSource = SafeFileCopier.currentStamp(sourceURL) else { continue }
+            guard let expectedSource = SafeFileCopier.currentStamp(sourceURL) else {
+                if clipboard.operation == .move {
+                    requests.append(FileOperationRequest(sourceURL: sourceURL,
+                        destinationURL: targetDirectory.appendingPathComponent(sourceURL.lastPathComponent),
+                        shouldReplaceDestination: false, isSkipped: true))
+                }
+                continue
+            }
 
             let decision = FileConflictResolver.destinationDecision(
                 for: sourceURL,
@@ -370,6 +379,9 @@ enum FileBrowserFileOperations {
             case .cancel:
                 return nil
             case .skip:
+                requests.append(FileOperationRequest(sourceURL: sourceURL,
+                    destinationURL: targetDirectory.appendingPathComponent(sourceURL.lastPathComponent),
+                    shouldReplaceDestination: false, expectedSource: expectedSource, isSkipped: true))
                 continue
             case let .use(destinationURL, shouldReplace, expectedReplacement):
                 requests.append(
@@ -377,7 +389,8 @@ enum FileBrowserFileOperations {
                         sourceURL: sourceURL,
                         destinationURL: destinationURL,
                         shouldReplaceDestination: shouldReplace, expectedReplacement: expectedReplacement,
-                        expectedSource: expectedSource
+                        expectedSource: expectedSource,
+                        requestedDestinationURL: targetDirectory.appendingPathComponent(sourceURL.lastPathComponent)
                     )
                 )
 
