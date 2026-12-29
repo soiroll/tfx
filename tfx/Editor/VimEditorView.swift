@@ -62,7 +62,6 @@ final class VimEditorSession: ObservableObject {
 
 struct VimEditorView: View {
     @ObservedObject var session: VimEditorSession
-    @FocusState private var promptFocused: Bool
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -76,16 +75,7 @@ struct VimEditorView: View {
             HStack {
                 if session.prompt != nil {
                     Text(String(session.prompt?.prefix(1) ?? ""))
-                    TextField("", text: Binding(
-                        get: { String((session.prompt ?? "").dropFirst()) },
-                        set: { session.prompt = String((session.prompt ?? "/").prefix(1)) + $0 }
-                    ))
-                    .textFieldStyle(.plain)
-                    .focused($promptFocused)
-                    .onSubmit {
-                        if let prompt = session.prompt { session.submitPrompt?(prompt) }
-                    }
-                    .onExitCommand { session.prompt = nil }
+                    VimPromptField(session: session)
                 } else {
                     Text(session.mode.rawValue).fontWeight(.bold)
                 }
@@ -93,11 +83,51 @@ struct VimEditorView: View {
                 Spacer()
             }.font(.system(.caption, design: .monospaced)).padding(8)
         }
-        .onChange(of: session.prompt == nil) { _, isClosed in
-            promptFocused = !isClosed
-            if isClosed { session.restoreEditorFocus?() }
-        }
         .background(EditorPointerGuard(session: session))
+    }
+}
+
+/// A native field editor handles IME composition and submits the committed text.
+struct VimPromptField: NSViewRepresentable {
+    let session: VimEditorSession
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: String((session.prompt ?? "").dropFirst()))
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.submit(_:))
+        field.cell?.sendsActionOnEndEditing = false
+        DispatchQueue.main.async { [weak field] in
+            guard let field else { return }
+            field.window?.makeFirstResponder(field)
+        }
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {}
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        let session: VimEditorSession
+
+        init(session: VimEditorSession) { self.session = session }
+
+        @objc func submit(_ field: NSTextField) {
+            guard let prompt = session.prompt else { return }
+            let query = field.currentEditor()?.string ?? field.stringValue
+            session.submitPrompt?(String(prompt.prefix(1)) + query)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText() else { return false }
+            session.prompt = nil
+            session.restoreEditorFocus?()
+            return true
+        }
     }
 }
 
@@ -110,9 +140,11 @@ struct VimEditorText: NSViewRepresentable {
         let text = VimTextView()
         text.session = session
         session.submitPrompt = { [weak text] prompt in text?.executePrompt(prompt) }
-        session.restoreEditorFocus = { [weak text] in
-            guard let text else { return }
-            text.window?.makeFirstResponder(text)
+        session.restoreEditorFocus = { [weak text, weak session] in
+            DispatchQueue.main.async {
+                guard let text, let session, session.document != nil, session.prompt == nil else { return }
+                text.window?.makeFirstResponder(text)
+            }
         }
         text.string = session.text
         text.isRichText = false
@@ -164,7 +196,7 @@ final class VimTextView: NSTextView {
         }
         if event.keyCode == 53 {
             pending = ""
-            if session.prompt != nil { session.prompt = nil; return }
+            if session.prompt != nil { session.prompt = nil; session.restoreEditorFocus?(); return }
             if session.mode == .normal { session.close(); return }
             session.mode = .normal
             setSelectedRange(NSRange(location: min(selectedRange().location, source.length), length: 0))
@@ -177,7 +209,13 @@ final class VimTextView: NSTextView {
         }
         let visual = session.mode == .visual || session.mode == .visualLine
         if !visual { cursor = selectedRange().location }
-        let input = event.characters ?? key
+        var input = event.characters ?? key
+        // Kana input sources can report a Japanese character for the N key.
+        // Keep repeat-search available after entering a Japanese query.
+        if event.keyCode == 45, !search.isEmpty, !event.modifierFlags.contains(.option),
+           input.unicodeScalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) {
+            input = event.modifierFlags.contains(.shift) ? "N" : "n"
+        }
         let sequence = pending + input
         pending = ""
         switch sequence {
@@ -277,7 +315,7 @@ final class VimTextView: NSTextView {
             search = String(prompt.dropFirst())
             find(reverse: false)
         }
-        if session.document != nil { window?.makeFirstResponder(self) }
+        session.restoreEditorFocus?()
     }
 
     private func previousCharacter(_ index: Int) -> Int {
