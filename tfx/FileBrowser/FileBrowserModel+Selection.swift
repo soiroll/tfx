@@ -4,13 +4,15 @@ import Foundation
 
 extension FileBrowserModel {
     func selectForMouseDown(_ item: FileItem, modifiers: NSEvent.ModifierFlags) {
+        guard canLeaveEditor?() ?? true else { return }
         mouseRangeSelectionState = nil
         mouseBlankSelectionState = nil
 
         if modifiers.contains(.shift) {
             selectRange(to: item)
         } else if modifiers.contains(.command) {
-            select(item, extending: true)
+            // Defer the toggle until mouse-up so dragging a selected row retains the group.
+            return
         } else if !selectedItemIDs.contains(item.id) {
             select(item)
         } else {
@@ -28,8 +30,8 @@ extension FileBrowserModel {
             finishMouseRangeSelection()
             return
         }
-        guard !modifiers.contains(.shift), !modifiers.contains(.command) else { return }
-        select(item)
+        guard !modifiers.contains(.shift) else { return }
+        select(item, extending: modifiers.contains(.command))
     }
 
     func dragItemsForFileRow(_ item: FileItem) -> [FileDragItem] {
@@ -101,6 +103,7 @@ extension FileBrowserModel {
     }
 
     func beginMouseBlankSelection(modifiers: NSEvent.ModifierFlags) {
+        guard canLeaveEditor?() ?? true else { return }
         mouseRangeSelectionState = nil
         mouseBlankSelectionState = FileMouseBlankSelectionState(
             originalSelectedItemIDs: selectedItemIDs,

@@ -39,11 +39,13 @@ final class FileRowInteractionView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard model?.canLeaveEditor?() ?? true else { return }
         activate()
         mouseDownEvent = event
         hasStartedDrag = false
 
         if event.clickCount >= 2 {
+            mouseDownEvent = nil
             model?.select(item)
             model?.open(item)
             return
@@ -56,6 +58,9 @@ final class FileRowInteractionView: NSView, NSDraggingSource {
         guard !hasStartedDrag, let mouseDownEvent, let model else { return }
         hasStartedDrag = true
 
+        if mouseDownEvent.modifierFlags.contains(.command), !model.isSelected(item) {
+            model.select(item, extending: true)
+        }
         let dragItems = model.dragItemsForFileRow(item)
         guard !dragItems.isEmpty else { return }
 
@@ -82,11 +87,13 @@ final class FileRowInteractionView: NSView, NSDraggingSource {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard !hasStartedDrag else { return }
-        model?.selectForMouseUp(item, modifiers: event.modifierFlags)
+        guard !hasStartedDrag, let mouseDownEvent else { return }
+        model?.selectForMouseUp(item, modifiers: mouseDownEvent.modifierFlags)
+        self.mouseDownEvent = nil
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard model?.canLeaveEditor?() ?? true else { return }
         // Activate the pane and update the selection so the SwiftUI
         // contextMenu opens with the right-clicked row reflected in the
         // visual selection and the menu actions operate on the expected

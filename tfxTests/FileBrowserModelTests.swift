@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Foundation
 import Testing
 @testable import tfx
@@ -30,6 +31,25 @@ struct FileBrowserModelTests {
 
     private nonisolated static func waitForSignal(_ semaphore: DispatchSemaphore) -> Bool {
         semaphore.wait(timeout: .now() + 5) == .success
+    }
+
+    @Test
+    func commandClickDefersDeselectionUntilMouseUp() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = FileBrowserModel(initialDirectory: dir)
+        let a = FileItem(url: dir.appendingPathComponent("a.txt"))
+        let b = FileItem(url: dir.appendingPathComponent("b.txt"))
+        model.items = [a, b]
+        model.allItems = [a, b]
+        model.allItemLookup = [a.id: a, b.id: b]
+        model.select(a)
+        model.select(b, extending: true)
+        model.selectForMouseDown(a, modifiers: .command)
+        #expect(model.selectedItemIDs == [a.id, b.id])
+        #expect(Set(model.dragItemsForFileRow(a).map(\.url)) == [a.url, b.url])
+        model.selectForMouseUp(a, modifiers: .command)
+        #expect(model.selectedItemIDs == [b.id])
     }
 
     @Test

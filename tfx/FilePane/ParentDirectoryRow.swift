@@ -30,7 +30,7 @@ struct ParentDirectoryRow: View {
                 .frame(width: columnWidth(column), alignment: column.alignment)
                 .foregroundStyle(isEnabled ? theme.directoryForeground : theme.secondaryForeground)
         case .mode:
-            Text("drwx")
+            Text("-")
                 .lineLimit(1)
                 .frame(width: columnWidth(column), alignment: column.alignment)
                 .clipped()

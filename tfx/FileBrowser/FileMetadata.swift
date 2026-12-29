@@ -33,7 +33,6 @@ struct FileItem: Identifiable, Hashable {
     let nameValue: String
     let searchNameValue: String
     let iconCacheKeyValue: String
-    let modeValue: String
     let kindSortKeyValue: String
     let sizeTextValue: String
     let modifiedTextValue: String
@@ -50,13 +49,8 @@ struct FileItem: Identifiable, Hashable {
     /// before items are constructed; the previously-lazy "next
     /// frame after background fill" upgrade no longer applies.
     let kindTextValue: String
-    /// Same pattern as `kindTextValue`: snapshot
-    /// `FilePermissionCache` at construction time so the
-    /// `permissions` column doesn't pay an NSCache lookup per row
-    /// during scroll. The cache still warms in the background via
-    /// `FileBrowserMetadataPrefetch`, but the visible row text
-    /// reflects whatever was cached when the item was built.
-    let permissionsTextValue: String
+    /// Distinguishes reloads of the same path for asynchronous row metadata.
+    let metadataGeneration = UUID()
 
     /// Identity for `Identifiable` / `Set<FileItem.ID>` / lookup
     /// dictionaries. Resolves to the standardized URL so selection
@@ -80,14 +74,12 @@ struct FileItem: Identifiable, Hashable {
     }
     nonisolated var searchName: String { searchNameValue }
     nonisolated var iconCacheKey: String { iconCacheKeyValue }
-    nonisolated var mode: String { modeValue }
     nonisolated var sizeText: String { sizeTextValue }
     nonisolated var kindSortKey: String { kindSortKeyValue }
     nonisolated var kindText: String { kindTextValue }
     nonisolated var modifiedText: String { modifiedTextValue }
     nonisolated var createdText: String { createdTextValue }
     nonisolated var tags: [FileTag] { tagsValue }
-    nonisolated var permissionsText: String { permissionsTextValue }
 
     nonisolated private static func isDirectoryOrDirectorySymlink(_ url: URL, values: URLResourceValues?) -> Bool {
         // URLResourceValues.isDirectory follows POSIX symlinks, so plain
@@ -169,7 +161,6 @@ struct FileItem: Identifiable, Hashable {
         searchNameValue = nameValue.localizedLowercase
         let extensionName = url.pathExtension.lowercased()
         iconCacheKeyValue = isDirectory ? "directory" : (extensionName.isEmpty ? "file" : "file.\(extensionName)")
-        modeValue = isDirectory ? "drwx" : "-rw-"
         kindSortKeyValue = isDirectory ? "Folder" : extensionName
         sizeTextValue = isDirectory ? "-" : FileDisplayTextCache.shared.sizeText(byteCount: size)
         modifiedTextValue = FileDisplayTextCache.shared.dateText(for: modified)
@@ -180,18 +171,12 @@ struct FileItem: Identifiable, Hashable {
         // the LaunchServices / SQLite stderr noise that comes
         // with them). The metadata-prefetch pass populates the
         // cache; once warm, subsequent navigations into the same
-        // directory pick up the localized type / numeric
-        // permissions snapshot here.
+        // directory pick up the localized type snapshot here.
         let cacheKey = NSString(string: url.path)
         if let cachedKind = FileKindCache.shared.cachedKind(forKey: cacheKey), !cachedKind.isEmpty {
             kindTextValue = cachedKind
         } else {
             kindTextValue = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
-        }
-        if let permissions = FilePermissionCache.shared.cachedPermissions(forKey: cacheKey) {
-            permissionsTextValue = String(format: "%03o", permissions)
-        } else {
-            permissionsTextValue = "-"
         }
     }
 
@@ -211,7 +196,6 @@ struct FileItem: Identifiable, Hashable {
         searchNameValue = nameValue.localizedLowercase
         let extensionName = virtualURL.pathExtension.lowercased()
         iconCacheKeyValue = isDirectory ? "directory" : (extensionName.isEmpty ? "file" : "file.\(extensionName)")
-        modeValue = isDirectory ? "drwx" : "-rw-"
         kindSortKeyValue = isDirectory ? "Folder" : extensionName
         sizeTextValue = isDirectory ? "-" : FileDisplayTextCache.shared.sizeText(byteCount: size)
         modifiedTextValue = FileDisplayTextCache.shared.dateText(for: modified)
@@ -222,7 +206,6 @@ struct FileItem: Identifiable, Hashable {
         // localized-type / POSIX-permissions lookups would just miss
         // — bake in the cheap fallbacks here.
         kindTextValue = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
-        permissionsTextValue = "-"
     }
 }
 #endif

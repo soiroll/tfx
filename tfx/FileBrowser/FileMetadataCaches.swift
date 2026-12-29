@@ -1,71 +1,6 @@
 #if os(macOS)
 import Foundation
 
-final class FilePermissionCache {
-    nonisolated static let shared = FilePermissionCache()
-
-    nonisolated(unsafe) private let cache = NSCache<NSString, NSNumber>()
-
-    nonisolated func permissions(for url: URL) -> Int? {
-        let key = NSString(string: url.path)
-        if let cachedPermissions = cache.object(forKey: key) {
-            return cachedPermissions.intValue
-        }
-        // Cache miss: schedule a background fill instead of doing
-        // synchronous `attributesOfItem` on the caller (usually
-        // the main thread, mid-scroll). The cell renders `-` for
-        // this frame; the next render after the fill picks up the
-        // cached value. This eliminates the scroll stutter that
-        // hit large directories before the prefetch pass caught
-        // up.
-        fill(for: url)
-        return nil
-    }
-
-    /// Pure cache read with no side effects. Matches the
-    /// `FileKindCache.cachedKind(forKey:)` rationale — used by
-    /// `FileItem.init` to populate `permissionsTextValue` without
-    /// dispatching one GCD fill per row at directory-load time.
-    nonisolated func cachedPermissions(forKey key: NSString) -> Int? {
-        return cache.object(forKey: key)?.intValue
-    }
-
-    nonisolated func prefetch(for urls: [URL], cancellation: MetadataPrefetchCancellation) {
-        // `prefetch` itself is invoked from the background
-        // metadata-prefetch work item, so do the disk read
-        // inline (`fillNow`) — going through `fill` would
-        // re-dispatch each item to another global queue for no
-        // benefit, just 1000 extra GCD enqueues per directory
-        // load.
-        for (index, url) in urls.enumerated() {
-            if index.isMultiple(of: 64), cancellation.isCancelled {
-                return
-            }
-            fillNow(for: url)
-        }
-    }
-
-    /// Synchronously read POSIX permissions from disk and cache
-    /// the result. Called only from a background context — either
-    /// the prefetch pass or the on-miss background dispatch from
-    /// `permissions(for:)`.
-    nonisolated private func fillNow(for url: URL) {
-        let key = NSString(string: url.path)
-        guard cache.object(forKey: key) == nil else { return }
-        guard
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-            let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue
-        else { return }
-        cache.setObject(NSNumber(value: permissions), forKey: key)
-    }
-
-    nonisolated private func fill(for url: URL) {
-        DispatchQueue.global(qos: .utility).async {
-            self.fillNow(for: url)
-        }
-    }
-}
-
 final class FileKindCache {
     nonisolated static let shared = FileKindCache()
 
@@ -160,7 +95,7 @@ final class FileDisplayTextCache: @unchecked Sendable {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter
     }()
     private let dateLock = NSLock()

@@ -25,7 +25,7 @@ struct FileRow: View, Equatable {
             // after a reload.
             && lhs.item.name == rhs.item.name
             && lhs.item.kindText == rhs.item.kindText
-            && lhs.item.permissionsText == rhs.item.permissionsText
+            && lhs.item.metadataGeneration == rhs.item.metadataGeneration
             && lhs.isSelected == rhs.isSelected
             && lhs.isDropTarget == rhs.isDropTarget
             && lhs.columns == rhs.columns
@@ -61,6 +61,17 @@ struct FileRow: View, Equatable {
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
     @State private var draftName = ""
+    @State private var permissionMetadata: RowPermissionMetadata?
+
+    private var permissionTaskID: UUID? {
+        guard !item.isArchiveEntry, columns.contains(.permissions) || columns.contains(.mode) else { return nil }
+        return item.metadataGeneration
+    }
+
+    private var currentPermissionMetadata: RowPermissionMetadata? {
+        guard permissionMetadata?.generation == permissionTaskID else { return nil }
+        return permissionMetadata
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -72,6 +83,15 @@ struct FileRow: View, Equatable {
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .background(rowBackground)
+        .task(id: permissionTaskID) {
+            guard let generation = permissionTaskID else { return }
+            let url = item.url
+            let metadata = await Task.detached(priority: .utility) {
+                POSIXPermissionDisplay.read(url: url)
+            }.value
+            guard !Task.isCancelled else { return }
+            permissionMetadata = metadata.map { RowPermissionMetadata(generation: generation, permissions: $0.permissions, mode: $0.mode) }
+        }
     }
 
     @ViewBuilder
@@ -81,7 +101,7 @@ struct FileRow: View, Equatable {
             FileIcon(item: item)
                 .frame(width: columnWidth(column), alignment: column.alignment)
         case .mode:
-            Text(item.mode)
+            Text(currentPermissionMetadata?.mode ?? "-")
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: columnWidth(column), alignment: column.alignment)
@@ -126,7 +146,7 @@ struct FileRow: View, Equatable {
                 .clipped()
                 .foregroundStyle(theme.secondaryForeground)
         case .permissions:
-            Text(item.permissionsText)
+            Text(currentPermissionMetadata?.permissions ?? "-")
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: columnWidth(column), alignment: column.alignment)
@@ -245,6 +265,12 @@ struct FileRow: View, Equatable {
         }
         return .clear
     }
+}
+
+private struct RowPermissionMetadata {
+    let generation: UUID
+    let permissions: String
+    let mode: String
 }
 
 private struct InlineNameTextField: NSViewRepresentable {

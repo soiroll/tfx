@@ -9,8 +9,7 @@ enum FileBrowserMetadataPrefetch {
     ) -> DispatchWorkItem? {
         let needsIcon = columns.contains(.icon)
         let needsKind = columns.contains(.kind)
-        let needsPermissions = columns.contains(.permissions)
-        guard needsIcon || needsKind || needsPermissions, !items.isEmpty else {
+        guard needsIcon || needsKind, !items.isEmpty else {
             return nil
         }
 
@@ -36,12 +35,6 @@ enum FileBrowserMetadataPrefetch {
 
                 if needsKind {
                     FileKindCache.shared.prefetch(for: itemsToPrefetch, cancellation: cancellation)
-                }
-
-                guard !cancellation.isCancelled else { return }
-
-                if needsPermissions {
-                    FilePermissionCache.shared.prefetch(for: itemsToPrefetch.map(\.url), cancellation: cancellation)
                 }
 
                 PerformanceTrace.log("metadata-prefetch", startedAt: prefetchStart, detail: "\(itemsToPrefetch.count) items")

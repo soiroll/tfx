@@ -95,7 +95,7 @@ enum FileListColumn: String, CaseIterable, Identifiable {
         case .modified, .created:
             return 160
         case .permissions:
-            return 64
+            return 104
         }
     }
 
