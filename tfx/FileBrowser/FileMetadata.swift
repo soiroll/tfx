@@ -27,6 +27,8 @@ struct FileItem: Identifiable, Hashable {
     let isZipArchive: Bool
     let isArchiveEntry: Bool
     let isHidden: Bool
+    let isSymbolicLink: Bool
+    let isFinderAlias: Bool
     let size: Int64
     let modified: Date?
     let created: Date?
@@ -118,6 +120,8 @@ struct FileItem: Identifiable, Hashable {
             && lhs.modified == rhs.modified
             && lhs.isHidden == rhs.isHidden
             && lhs.isDirectory == rhs.isDirectory
+            && lhs.isSymbolicLink == rhs.isSymbolicLink
+            && lhs.isFinderAlias == rhs.isFinderAlias
             && lhs.isZipArchive == rhs.isZipArchive
             && lhs.isArchiveEntry == rhs.isArchiveEntry
             && lhs.tagsValue == rhs.tagsValue
@@ -128,7 +132,7 @@ struct FileItem: Identifiable, Hashable {
     }
 
     nonisolated static let resourceKeys: Set<URLResourceKey> = [
-        .isDirectoryKey, .isHiddenKey, .isAliasFileKey, .fileSizeKey,
+        .isDirectoryKey, .isHiddenKey, .isAliasFileKey, .isSymbolicLinkKey, .fileSizeKey,
         .contentModificationDateKey, .creationDateKey, .tagNamesKey
     ]
 
@@ -142,6 +146,8 @@ struct FileItem: Identifiable, Hashable {
         isZipArchive = !isDirectory && ZipArchiveBrowser.isZipArchive(url)
         let fileName = url.lastPathComponent
         isHidden = values?.isHidden == true || fileName.hasPrefix(".")
+        isSymbolicLink = values?.isSymbolicLink == true
+        isFinderAlias = !isSymbolicLink && values?.isAliasFile == true
         size = Int64(values?.fileSize ?? 0)
         modified = values?.contentModificationDate
         created = values?.creationDate
@@ -161,7 +167,6 @@ struct FileItem: Identifiable, Hashable {
         searchNameValue = nameValue.localizedLowercase
         let extensionName = url.pathExtension.lowercased()
         iconCacheKeyValue = isDirectory ? "directory" : (extensionName.isEmpty ? "file" : "file.\(extensionName)")
-        kindSortKeyValue = isDirectory ? "Folder" : extensionName
         sizeTextValue = isDirectory ? "-" : FileDisplayTextCache.shared.sizeText(byteCount: size)
         modifiedTextValue = FileDisplayTextCache.shared.dateText(for: modified)
         createdTextValue = FileDisplayTextCache.shared.dateText(for: created)
@@ -172,12 +177,25 @@ struct FileItem: Identifiable, Hashable {
         // with them). The metadata-prefetch pass populates the
         // cache; once warm, subsequent navigations into the same
         // directory pick up the localized type snapshot here.
-        let cacheKey = NSString(string: url.path)
-        if let cachedKind = FileKindCache.shared.cachedKind(forKey: cacheKey), !cachedKind.isEmpty {
-            kindTextValue = cachedKind
+        let baseKind: String
+        if isSymbolicLink {
+            kindSortKeyValue = "S-link"
+            baseKind = String(localized: "S-link")
+        } else if isFinderAlias {
+            kindSortKeyValue = "Finder alias"
+            baseKind = String(localized: "Finder alias")
+        } else if isDirectory {
+            kindSortKeyValue = "Folder"
+            baseKind = String(localized: "Folder")
         } else {
-            kindTextValue = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
+            kindSortKeyValue = extensionName
+            if let cachedKind = FileKindCache.shared.cachedKind(forKey: NSString(string: url.path)), !cachedKind.isEmpty {
+                baseKind = cachedKind
+            } else {
+                baseKind = extensionName.isEmpty ? "-" : extensionName.uppercased()
+            }
         }
+        kindTextValue = Self.kindText(baseKind, isHidden: isHidden)
     }
 
     nonisolated init(zipEntry: ZipArchiveEntry, archiveURL: URL) {
@@ -189,6 +207,8 @@ struct FileItem: Identifiable, Hashable {
         isArchiveEntry = true
         isDirectory = zipEntry.isDirectory
         isHidden = virtualURL.lastPathComponent.hasPrefix(".")
+        isSymbolicLink = false
+        isFinderAlias = false
         size = zipEntry.size
         modified = zipEntry.modified
         created = nil
@@ -205,7 +225,12 @@ struct FileItem: Identifiable, Hashable {
         // Zip entries don't live on disk in the usual sense, so the
         // localized-type / POSIX-permissions lookups would just miss
         // — bake in the cheap fallbacks here.
-        kindTextValue = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
+        let baseKind = isDirectory ? String(localized: "Folder") : (extensionName.isEmpty ? "-" : extensionName.uppercased())
+        kindTextValue = Self.kindText(baseKind, isHidden: isHidden)
+    }
+
+    nonisolated private static func kindText(_ baseKind: String, isHidden: Bool) -> String {
+        isHidden ? String(localized: "Hidden \(baseKind)") : baseKind
     }
 }
 #endif

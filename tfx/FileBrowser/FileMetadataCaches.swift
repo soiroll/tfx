@@ -42,6 +42,7 @@ final class FileKindCache {
             if index.isMultiple(of: 64), cancellation.isCancelled {
                 return
             }
+            guard !item.isDirectory, !item.isSymbolicLink, !item.isFinderAlias, !item.isArchiveEntry else { continue }
             fillNow(url: item.url, isDirectory: item.isDirectory)
         }
     }
