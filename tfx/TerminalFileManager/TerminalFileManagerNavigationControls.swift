@@ -32,7 +32,47 @@ extension TerminalFileManagerView {
             .buttonStyle(.borderless)
             .keyboardShortcut(shortcutStore.info(.goUp))
             .quickHelp("Parent folder", shortcut: shortcutStore.info(.goUp), text: $hoverHelpText)
+
+            Button {
+                model.togglePinnedFolder(model.currentDirectory)
+            } label: {
+                Image(systemName: model.isFolderPinned(model.currentDirectory) ? "pin.fill" : "pin")
+            }
+            .buttonStyle(.borderless)
+            .help(model.isFolderPinned(model.currentDirectory) ? "Unpin current folder" : "Pin current folder")
+            .accessibilityLabel(model.isFolderPinned(model.currentDirectory) ? "Unpin current folder" : "Pin current folder")
+
+            FileOperationHistoryMenu(model: model)
         }
+    }
+}
+private struct FileOperationHistoryMenu: View {
+    @ObservedObject var model: FileBrowserModel
+    @ObservedObject private var history = FileOperationHistoryPresentation.shared
+
+    var body: some View {
+        Menu {
+            Button("Undo File Operation") { model.undoFileOperation() }
+                .disabled(!history.canUndo)
+            Button("Redo File Operation") { model.redoFileOperation() }
+                .disabled(!history.canRedo)
+            Text(history.status)
+            if let error = history.logError {
+                Divider()
+                Text("Operation log failed: \(error)")
+                Button("Dismiss log warning") { history.logError = nil }
+            }
+        } label: {
+            if history.logError != nil {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            } else {
+                Image(systemName: history.canUndo ? "arrow.uturn.backward" : "arrow.uturn.backward.circle")
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(history.logError.map { "Operation log failed: \($0)" } ?? history.status)
     }
 }
 #endif
