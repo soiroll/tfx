@@ -101,6 +101,38 @@ struct FileBrowserModelTests {
     }
 
     @Test
+    func dimensionsColumnVisibilityAndSearchControlSort() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = FileBrowserModel(initialDirectory: dir)
+        model.setFileListVisible(true)
+        model.sortKey = .dimensions
+        model.sortAscending = false
+        #expect(model.allowsImageDimensions)
+        #expect(model.effectiveSortKey == .dimensions)
+        let pendingSort = try #require(model.filterSortCancellation)
+
+        model.searchText = "image"
+        #expect(pendingSort.isCancelled)
+        #expect(!model.allowsImageDimensions)
+        #expect(model.effectiveSortKey == .fastName)
+        #expect(model.effectiveSortAscending)
+
+        model.searchText = ""
+        #expect(model.allowsImageDimensions)
+        #expect(model.effectiveSortKey == .dimensions)
+        #expect(!model.effectiveSortAscending)
+
+        model.setDimensionsColumnVisible(false)
+        #expect(!model.allowsImageDimensions)
+        #expect(model.sortKey == .fastName)
+        #expect(model.sortAscending)
+        model.setDimensionsColumnVisible(true)
+        model.setFileListVisible(false)
+        #expect(!model.allowsImageDimensions)
+    }
+
+    @Test
     func initialStateReflectsInitialDirectory() throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

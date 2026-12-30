@@ -32,6 +32,7 @@ struct FileRow: View, Equatable {
             && lhs.columnWidths == rhs.columnWidths
             && lhs.gitStatus == rhs.gitStatus
             && lhs.imageDimensions == rhs.imageDimensions
+            && lhs.allowsImageDimensions == rhs.allowsImageDimensions
             && lhs.isEditingName == rhs.isEditingName
     }
 
@@ -40,6 +41,7 @@ struct FileRow: View, Equatable {
     let isDropTarget: Bool
     let columns: [FileListColumn]
     let columnWidths: FileListColumnWidths
+    let allowsImageDimensions: Bool
     /// Git status for this row, looked up by the file pane before the
     /// view is constructed. Nil when the directory is not in a Git work
     /// tree, when the file is clean, or while the first status fetch
@@ -76,7 +78,7 @@ struct FileRow: View, Equatable {
     }
 
     private var imageDimensionsTaskID: UUID? {
-        guard columns.contains(.dimensions), !item.isDirectory, !item.isArchiveEntry else { return nil }
+        guard allowsImageDimensions, columns.contains(.dimensions), FileImageDimensions.isListingCandidate(item) else { return nil }
         return item.metadataGeneration
     }
 
@@ -109,11 +111,14 @@ struct FileRow: View, Equatable {
                 imageDimensions = nil
                 return
             }
-            let url = item.url
-            let text = await Task.detached(priority: .utility) {
-                FileImageDimensions.text(for: url)
-            }.value
-            guard !Task.isCancelled, item.metadataGeneration == generation else { return }
+            let cancellation = FilterSortCancellation()
+            let dimensions = await withTaskCancellationHandler {
+                await FileImageDimensions.listingDimensionsAsync(for: item, cancellation: cancellation)
+            } onCancel: {
+                cancellation.cancel()
+            }
+            guard !Task.isCancelled, !cancellation.isCancelled, item.metadataGeneration == generation else { return }
+            let text = dimensions.map { "\($0.width) × \($0.height)" } ?? "-"
             imageDimensions = RowImageDimensions(generation: generation, text: text)
         }
     }

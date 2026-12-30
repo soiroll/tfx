@@ -350,9 +350,9 @@ enum DesignConfigurationLoader {
     # disabledItem = 0.45
 
     [startup]
-    # "single" starts with one pane and one tab.
-    # "split" starts with two panes. If rightFolder / rightFolders is omitted, the
-    # previous right-pane tabs are reused.
+    # "single" starts with one pane and restores its tabs.
+    # "split" starts with two panes and restores their tabs, unless
+    # rightFolder / rightFolders overrides the right pane.
     # "restore" reuses the previous split state and pane tabs.
     layout = "single"
     # rightFolder = "~/Downloads"

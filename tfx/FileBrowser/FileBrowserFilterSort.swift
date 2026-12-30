@@ -20,6 +20,12 @@ enum FileBrowserFilterSort {
             sourceItems, query: query, showsHiddenFiles: showsHiddenFiles, cancellation: cancellation
         ) else { return nil }
 
+        // Search results never acquire dimensions. Preserve the selected
+        // dimension sort in the model, but show search results by name.
+        let searchesWithDimensionSort = !query.isEmpty && sortKey == .dimensions
+        let sortKey = searchesWithDimensionSort ? .fastName : sortKey
+        let sortAscending = searchesWithDimensionSort || sortAscending
+
         guard !cancellation.isCancelled else { return nil }
         if filteredItems.count > 1 {
             let dimensionsByID: [FileItem.ID: ImagePixelDimensions]
@@ -132,12 +138,9 @@ enum FileBrowserFilterSort {
         cancellation: FilterSortCancellation
     ) -> [FileItem.ID: ImagePixelDimensions]? {
         var dimensionsByID: [FileItem.ID: ImagePixelDimensions] = [:]
-        dimensionsByID.reserveCapacity(items.count)
-
         for item in items {
             if cancellation.isCancelled { return nil }
-            guard !item.isDirectory, !item.isArchiveEntry,
-                  let dimensions = FileImageDimensions.dimensions(for: item.url) else { continue }
+            guard let dimensions = FileImageDimensions.listingDimensions(for: item, cancellation: cancellation) else { continue }
             dimensionsByID[item.id] = dimensions
         }
 

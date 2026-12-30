@@ -51,33 +51,3 @@ struct EditorWindowGuard: NSViewRepresentable {
     }
 }
 #endif
-
-#if os(macOS)
-/// Intercept pointer navigation before the destination control changes selection or focus.
-struct EditorPointerGuard: NSViewRepresentable {
-    let session: VimEditorSession
-    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        context.coordinator.view = view
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak coordinator = context.coordinator] event in
-            guard let coordinator, let view = coordinator.view,
-                  event.window === view.window, coordinator.session.document != nil else { return event }
-            let location = view.convert(event.locationInWindow, from: nil)
-            guard !view.bounds.contains(location) else { return event }
-            return coordinator.session.close() ? event : nil
-        }
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) {}
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
-        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
-    }
-    final class Coordinator {
-        let session: VimEditorSession
-        weak var view: NSView?
-        var monitor: Any?
-        init(session: VimEditorSession) { self.session = session }
-    }
-}
-#endif

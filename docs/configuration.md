@@ -80,9 +80,9 @@ size = 13
 # disabledItem = 0.45
 
 [startup]
-# "single" starts with one pane and one tab.
-# "split" starts with two panes. If rightFolder / rightFolders is omitted, the
-# previous right-pane tabs are reused.
+# "single" starts with one pane and restores its tabs.
+# "split" starts with two panes and restores their tabs, unless
+# rightFolder / rightFolders overrides the right pane.
 # "restore" reuses the previous single-, two-, or four-pane layout and pane tabs.
 layout = "single"
 # rightFolder = "~/Downloads"
@@ -360,9 +360,11 @@ layout = "single"
 
 | Value | Behavior |
 | --- | --- |
-| `"single"` | Always starts with one file pane and one tab. This is the default. |
-| `"split"` | Always starts in split view. The left pane starts with one tab; the right pane opens `rightFolders` / `rightFolder` when set, otherwise it reuses the previous right-pane tabs. |
+| `"single"` | Always starts with one file pane and its saved tabs. This is the default. |
+| `"split"` | Always starts in split view and restores both panes' tabs. `rightFolders` / `rightFolder` overrides the right pane when set. |
 | `"restore"` | Restores the previous single-, side-by-side, stacked, or four-pane layout and saved pane tabs. |
+
+Each visible pane restores its tab order and selected tab. Unavailable folders are skipped. If the selected tab is unavailable, the closest remaining tab is selected, preferring the earlier tab when distances match. If no tab survives, the pane opens its fallback directory. A folder specified on the command line opens as the only tab of the left pane in every startup layout.
 
 `rightFolders` is optional and only affects `layout = "split"`. It opens each
 valid folder as a right-pane tab, with the first item active:
@@ -538,11 +540,15 @@ Controls preview behavior. `default` applies when an extension is not listed in
 [preview]
 default = "auto"
 infoItems = ["kind", "size", "dimensions", "location", "created", "modified", "accessed", "permissions", "signature"]
+quickPreviewScope = "auto"
+hideMetadataWhenRendered = false
 ```
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `default` | string | `"auto"` | Preview mode for extensions without an override. |
+| `quickPreviewScope` | string | `"auto"` | Space preview and editor area: `active` for the active file pane, `all` for all file panes, or `auto` for an active-pane editor and all-pane preview. |
+| `hideMetadataWhenRendered` | boolean | `false` | Hide file information while Markdown, CSV, TSV or JSON renders successfully. Source views and errors retain it. |
 
 `infoItems` controls the metadata fields and their order. Omitting the key uses the order above. An empty array (`[]`) hides the information area. `dimensions` displays the original pixel dimensions of an image. Multiple selections display their count and total file size.
 

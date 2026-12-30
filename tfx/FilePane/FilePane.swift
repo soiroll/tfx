@@ -8,6 +8,7 @@ struct FilePane: View {
     let paneID: BrowserPaneID
     let isActivePane: Bool
     let isKeyboardTarget: Bool
+    var isListingCovered = false
     @Binding var columnWidths: FileListColumnWidths
     @State private var transientColumnWidths: FileListColumnWidths?
     let columnConfiguration: FileListColumnConfiguration
@@ -154,12 +155,21 @@ struct FilePane: View {
                 )
         )
         .onAppear {
+            model.setDimensionsColumnVisible(columnConfiguration.isVisible(.dimensions))
+            model.setFileListVisible(!isListingCovered)
             model.prefetchVisibleMetadata(for: visibleColumns)
+        }
+        .onDisappear {
+            model.setFileListVisible(false)
+        }
+        .onChange(of: isListingCovered) {
+            model.setFileListVisible(!isListingCovered)
         }
         .onReceive(model.$items) { items in
             model.prefetchVisibleMetadata(for: visibleColumns, items: items)
         }
         .onChange(of: columnConfiguration.rawValue) {
+            model.setDimensionsColumnVisible(columnConfiguration.isVisible(.dimensions))
             model.prefetchVisibleMetadata(for: visibleColumns)
         }
     }

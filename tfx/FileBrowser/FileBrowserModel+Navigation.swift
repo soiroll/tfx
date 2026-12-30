@@ -40,6 +40,10 @@ extension FileBrowserModel {
             case let .failure(error):
                 self.show(error)
             case let .success(destination):
+                // An editor may have opened while validation was running.
+                // A modal save prompt can also allow newer navigation to start.
+                guard self.canLeaveEditor?() ?? true,
+                      self.navigationGeneration == generation else { return }
                 guard beforeCommit?() ?? true else { return }
                 let changesPath = destination.url.path != self.currentDirectory.standardizedFileURL.path
                 if changesPath || destination.isArchive != self.isBrowsingArchive {
@@ -143,6 +147,7 @@ extension FileBrowserModel {
 
     func swapDirectories(with other: FileBrowserModel) {
         guard currentDirectory.standardizedFileURL.path != other.currentDirectory.standardizedFileURL.path else { return }
+        guard canLeaveEditor?() ?? true, other.canLeaveEditor?() ?? true else { return }
         cancelPendingNavigation()
         other.cancelPendingNavigation()
         let swap = DirectorySwap(first: self, second: other)
@@ -375,9 +380,9 @@ private final class DirectorySwap {
     private func commitIfReady() {
         guard let firstDestination = destinations[0], let secondDestination = destinations[1] else { return }
         guard let first, let second,
-              tokens.allSatisfy({ !$0.isCancelled }),
-              first.navigationCancellation === tokens[0], second.navigationCancellation === tokens[1],
-              first.currentDirectory == sourceDirectories[0], second.currentDirectory == sourceDirectories[1]
+              isCurrent(first, second),
+              first.canLeaveEditor?() ?? true, second.canLeaveEditor?() ?? true,
+              isCurrent(first, second)
         else { cancel(); return }
         first.navigationCancellationHandler = nil
         second.navigationCancellationHandler = nil
@@ -393,6 +398,12 @@ private final class DirectorySwap {
                                selecting: nil, updatesFolderTreeSelection: true, anchorsFolderTreeToTop: true)
         second.commitNavigation(to: secondDestination, recordsHistory: true, expandsTarget: true,
                                 selecting: nil, updatesFolderTreeSelection: true, anchorsFolderTreeToTop: true)
+    }
+
+    private func isCurrent(_ first: FileBrowserModel, _ second: FileBrowserModel) -> Bool {
+        tokens.allSatisfy { !$0.isCancelled }
+            && first.navigationCancellation === tokens[0] && second.navigationCancellation === tokens[1]
+            && first.currentDirectory == sourceDirectories[0] && second.currentDirectory == sourceDirectories[1]
     }
 }
 #endif

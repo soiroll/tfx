@@ -58,6 +58,7 @@ English | [日本語](README.ja.md)
 - Subfolder search with progress and cancellation
 - File-type icons in the file list
 - Configurable file-list columns: visibility and order
+- The Kind column distinguishes folders, symbolic links and Finder aliases, and marks hidden items according to the file-list filter.
 - Hold Shift while scrolling over a file list to scroll it horizontally
 - User-editable `config.toml` for design settings and shortcut overrides
 - Finder-compatible tags: tag column, standard color tags, and custom tag names from the file-row context menu
@@ -137,6 +138,8 @@ tfx -T                 # --no-terminal
 tfx -g 1200x800+100+50 # --geometry
 tfx -2 -P -t ~/Downloads
 ```
+
+At startup, each visible file pane restores its open folders, tab order, and selected tab. A command-line folder overrides the left pane's saved tabs. With `layout = "split"`, configured `[startup] rightFolders` or `rightFolder` overrides the right pane's saved tabs.
 
 ### From the built-in terminal
 

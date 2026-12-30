@@ -119,6 +119,8 @@ File-list columns are resizable by dragging their headers. The left pane's colum
 
 The file list begins with a `..` parent-directory row. `FileRow` renders file type icon, mode, name, size, kind, modified date, created date, and permissions. The name column is always visible; other columns can be shown, hidden, and reordered.
 
+The Dimensions column shows image width and height in pixels. Image candidates in the visible normal directory listing are read in the background as their rows appear. Sorting by dimensions reads the remaining candidates and compares their total pixel counts. Search results do not request dimensions. During a search, a dimensions sort temporarily displays name order. Hiding the column cancels pending dimension reads and changes a dimensions sort to ascending name order.
+
 ### 5.4 Preview Pane
 
 `PreviewPane` displays the active pane's selected item. When multiple files are selected, the preview pane can show multiple preview cards with a limit on active preview loading.

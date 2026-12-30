@@ -29,6 +29,34 @@ struct FileBrowserFilterSortTests {
         return FileItem(url: url)
     }
 
+    @Test
+    func kindDistinguishesLinksAndUsesHiddenFilterFlag() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try Self.writeFolder("folder", in: dir)
+        let file = try Self.writeFile("file.txt", in: dir)
+        let hiddenFolder = try Self.writeFolder(".hidden", in: dir)
+        let linkURL = dir.appendingPathComponent("link")
+        let hiddenLinkURL = dir.appendingPathComponent(".link")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: folder.url)
+        try FileManager.default.createSymbolicLink(at: hiddenLinkURL, withDestinationURL: file.url)
+        let link = FileItem(url: linkURL)
+        let hiddenLink = FileItem(url: hiddenLinkURL)
+        let folderKind = String(localized: "Folder")
+        let linkKind = String(localized: "S-link")
+
+        #expect(folder.kindText == folderKind)
+        #expect(link.isSymbolicLink && !link.isFinderAlias)
+        #expect(link.kindText == linkKind)
+        #expect(hiddenFolder.isHidden && hiddenLink.isHidden)
+        #expect(hiddenFolder.kindText == String(localized: "Hidden \(folderKind)"))
+        #expect(hiddenLink.kindText == String(localized: "Hidden \(linkKind)"))
+        #expect(FileBrowserFilterSort.filteredItems(
+            [folder, file, hiddenFolder, link, hiddenLink], query: "", showsHiddenFiles: false,
+            cancellation: FilterSortCancellation()
+        )?.map(\.id) == [folder.id, file.id, link.id])
+    }
+
     private static func writeImage(_ name: String, width: Int, height: Int, in dir: URL) throws -> FileItem {
         let url = dir.appendingPathComponent(name)
         let context = try #require(CGContext(
@@ -213,6 +241,42 @@ struct FileBrowserFilterSortTests {
 
         let names = result?.map(\.name)
         #expect(names == ["beta.txt", "alpha.txt"])
+    }
+
+    @Test
+    func dimensionSortingDuringSearchUsesNameOrder() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let large = try Self.writeImage("image-a.png", width: 20, height: 20, in: dir)
+        let small = try Self.writeImage("image-b.png", width: 1, height: 1, in: dir)
+        let result = FileBrowserFilterSort.filteredAndSortedItems(
+            [small, large], query: "image", showsHiddenFiles: false,
+            sortKey: .dimensions, sortAscending: true, cancellation: FilterSortCancellation()
+        )
+        #expect(result?.map(\.id) == [large.id, small.id])
+    }
+
+    @Test
+    func dimensionsOnlyReadImageCandidatesAndSkipCancelledRequests() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = try Self.writeImage("image.png", width: 2, height: 3, in: dir)
+        let renamedImage = try Self.writeImage("image.txt", width: 2, height: 3, in: dir)
+        let folder = try Self.writeFolder("folder.png", in: dir)
+        let linkURL = dir.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: image.url)
+        let link = FileItem(url: linkURL)
+        #expect(FileImageDimensions.isListingCandidate(image))
+        for item in [renamedImage, folder, link] {
+            #expect(!FileImageDimensions.isListingCandidate(item))
+            #expect(FileImageDimensions.listingDimensions(for: item, cancellation: FilterSortCancellation()) == nil)
+        }
+        let cancellation = FilterSortCancellation()
+        cancellation.cancel()
+        #expect(FileImageDimensions.listingDimensions(for: image, cancellation: cancellation) == nil)
+        let loaded = FileImageDimensions.listingDimensions(for: image, cancellation: FilterSortCancellation())
+        #expect(loaded?.width == 2)
+        #expect(loaded?.height == 3)
     }
 
     @Test

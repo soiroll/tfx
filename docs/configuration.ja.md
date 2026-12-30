@@ -70,9 +70,9 @@ size = 13
 # disabledItem = 0.45
 
 [startup]
-# "single" は 1 ペイン 1 タブで起動します。
-# "split" は左右 2 ペインで起動します。rightFolder / rightFolders を省略すると、
-# 前回の右ペインタブを再利用します。
+# "single" は 1 ペインで起動し、タブを復元します。
+# "split" は左右 2 ペインで起動し、タブを復元します。
+# rightFolder / rightFolders を指定すると右ペインのタブを上書きします。
 # "restore" は前回の1 / 2 / 4ペインの配置とペインタブを復元します。
 layout = "single"
 # rightFolder = "~/Downloads"
@@ -303,9 +303,11 @@ layout = "single"
 
 | 値 | 動作 |
 | --- | --- |
-| `"single"` | 常に 1 ペイン 1 タブで起動します。デフォルトです。 |
-| `"split"` | 常にスプリット表示で起動します。左は 1 タブで開始し、右は `rightFolders` / `rightFolder` があればそのフォルダをタブで開き、なければ前回の右ペインタブを使います。 |
+| `"single"` | 常に 1 ペインで起動し、そのペインの保存済みタブを復元します。デフォルトです。 |
+| `"split"` | 常にスプリット表示で起動し、左右のタブを復元します。`rightFolders` / `rightFolder` を指定すると右ペインのタブを上書きします。 |
 | `"restore"` | 前回の1ペイン / 左右分割 / 上下分割 / 4ペインの配置と保存済みペインタブを復元します。 |
+
+表示する各ペインは、タブの順序と選択中のタブも復元します。利用できないフォルダは除外します。選択中のタブが利用できない場合は、以前の位置に最も近いタブを選び、同距離なら先にあったタブを優先します。有効なタブがなければ代替フォルダを開きます。コマンドラインでフォルダを指定した場合は、どの起動レイアウトでも左ペインの単一タブとして開きます。
 
 `rightFolders` は任意で、`layout = "split"` のときだけ使われます。有効な各フォルダを右ペインのタブとして開き、先頭のフォルダをアクティブにします。
 
@@ -468,11 +470,15 @@ enabled = true
 [preview]
 default = "auto"
 infoItems = ["kind", "size", "dimensions", "location", "created", "modified", "accessed", "permissions", "signature"]
+quickPreviewScope = "auto"
+hideMetadataWhenRendered = false
 ```
 
 | キー | 型 | デフォルト | 説明 |
 | --- | --- | --- | --- |
 | `default` | string | `"auto"` | 拡張子ごとの上書きがない場合のプレビューモードです。 |
+| `quickPreviewScope` | string | `"auto"` | Space のプレビューとエディターの範囲です。`active` は選択ペイン、`all` は全ファイルペイン、`auto` はエディターを選択ペイン、プレビューを全ペインに表示します。 |
+| `hideMetadataWhenRendered` | boolean | `false` | Markdown、CSV、TSV、JSON のレンダリング成功時にファイル情報を隠します。ソース表示やエラー時は表示します。 |
 
 `infoItems` は情報欄の項目と順序です。省略すると上記の既定順、空配列 `[]` なら情報欄全体を非表示にします。`dimensions` は画像の元のピクセル寸法です。複数選択時は選択件数とファイル合計サイズを表示します。
 

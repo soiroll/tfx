@@ -27,7 +27,7 @@ extension TerminalFileManagerView {
                 return true
             }
             if shortcutStore.info(.quickPreview).matches(event) {
-                isQuickPreviewPresented = true
+                showQuickPreview()
                 return true
             }
         }
@@ -102,7 +102,8 @@ extension TerminalFileManagerView {
     }
 
     private func handleConfiguredShortcut(_ event: NSEvent) -> Bool {
-        if let match = userCommandStore.firstMatchingShortcut(
+        let listingAvailable = !editorSession.owns(activePane)
+        if listingAvailable, let match = userCommandStore.firstMatchingShortcut(
             for: event,
             selection: { activeModel.selectedItems },
             isGitRepository: activeModel.isCurrentDirectoryGitRepository
@@ -111,37 +112,37 @@ extension TerminalFileManagerView {
             return true
         }
 
-        if shortcutStore.info(.openItem).matches(event) {
+        if listingAvailable, shortcutStore.info(.openItem).matches(event) {
             activeModel.activateFileSelection()
             return true
         }
 
-        if shortcutStore.info(.newFolder).matches(event) {
+        if listingAvailable, shortcutStore.info(.newFolder).matches(event) {
             activeModel.createFolder()
             return true
         }
 
-        if shortcutStore.info(.newFile).matches(event) {
+        if listingAvailable, shortcutStore.info(.newFile).matches(event) {
             activeModel.createFile()
             return true
         }
 
-        if shortcutStore.info(.rename).matches(event) {
+        if listingAvailable, shortcutStore.info(.rename).matches(event) {
             activeModel.renameSelectedItem()
             return true
         }
 
-        if shortcutStore.info(.moveToTrash).matches(event) {
+        if listingAvailable, shortcutStore.info(.moveToTrash).matches(event) {
             activeModel.moveSelectedItemsToTrash()
             return true
         }
 
-        if shortcutStore.info(.compressToZip).matches(event) {
+        if listingAvailable, shortcutStore.info(.compressToZip).matches(event) {
             activeModel.compressSelectedItemsToZip()
             return true
         }
 
-        if shortcutStore.info(.extractZip).matches(event) {
+        if listingAvailable, shortcutStore.info(.extractZip).matches(event) {
             if let item = activeModel.primarySelectedItem, item.isZipArchive {
                 activeModel.extractZipArchive(item)
                 return true
@@ -149,42 +150,42 @@ extension TerminalFileManagerView {
             return false
         }
 
-        if shortcutStore.info(.copyItems).matches(event) {
+        if listingAvailable, shortcutStore.info(.copyItems).matches(event) {
             activeModel.copySelectedItems()
             return true
         }
 
-        if shortcutStore.info(.cutItems).matches(event) {
+        if listingAvailable, shortcutStore.info(.cutItems).matches(event) {
             activeModel.cutSelectedItems()
             return true
         }
 
-        if shortcutStore.info(.pasteItems).matches(event) {
+        if listingAvailable, shortcutStore.info(.pasteItems).matches(event) {
             activeModel.pasteItems()
             return true
         }
 
-        if shortcutStore.info(.movePasteItems).matches(event) {
+        if listingAvailable, shortcutStore.info(.movePasteItems).matches(event) {
             activeModel.pasteItemsMoving()
             return true
         }
 
-        if shortcutStore.info(.pasteAsText).matches(event) {
+        if listingAvailable, shortcutStore.info(.pasteAsText).matches(event) {
             activeModel.pasteAsText()
             return true
         }
 
-        if shortcutStore.info(.selectAll).matches(event) {
+        if listingAvailable, shortcutStore.info(.selectAll).matches(event) {
             activeModel.selectAllVisibleItems()
             return true
         }
 
-        if shortcutStore.info(.revealInFinder).matches(event) {
+        if listingAvailable, shortcutStore.info(.revealInFinder).matches(event) {
             activeModel.revealSelectedItemsInFinder()
             return true
         }
 
-        if shortcutStore.info(.getInfo).matches(event) {
+        if listingAvailable, shortcutStore.info(.getInfo).matches(event) {
             activeModel.showGetInfoForSelection()
             return true
         }
@@ -194,7 +195,7 @@ extension TerminalFileManagerView {
             return true
         }
 
-        if shortcutStore.info(.copyPath).matches(event) {
+        if listingAvailable, shortcutStore.info(.copyPath).matches(event) {
             if let item = activeModel.primarySelectedItem {
                 activeModel.copyPath(item.url)
             } else {
@@ -305,13 +306,13 @@ extension TerminalFileManagerView {
     }
 
     /// Tab cycles through the visible file panes in row order.
-    private func cycleKeyboardFocus(reverse: Bool) {
+    func cycleKeyboardFocus(reverse: Bool) {
+        if editorCoversAllPanes, editorSession.document != nil { return }
         let panes = visiblePaneIDs
         guard let currentIndex = panes.firstIndex(of: activePane) else { return }
         let delta = reverse ? -1 : 1
         activePane = panes[(currentIndex + delta + panes.count) % panes.count]
-        activeArea = .files
-        activeModel.ensureFileSelection()
+        focusFilePane()
     }
 
 }

@@ -61,6 +61,29 @@ extension TerminalFileManagerView {
                     .clipped()
             }
         }
+        .overlay {
+            if editorSession.document != nil && editorCoversAllPanes {
+                editorView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.fileListBackground)
+            } else if isQuickPreviewPresented && quickPreviewCoversAllPanes {
+                quickPreviewView
+            }
+        }
+    }
+
+    private var editorView: some View {
+        VimEditorView(
+            session: editorSession,
+            activate: { activateEditorPane() },
+            cycleFocus: { cycleKeyboardFocus(reverse: $0) }
+        )
+    }
+
+    private var quickPreviewView: some View {
+        QuickPreviewOverlay(items: modelForPane(quickPreviewPaneID).selectedItems) {
+            isQuickPreviewPresented = false
+        }
     }
 
     @ViewBuilder
@@ -120,14 +143,15 @@ extension TerminalFileManagerView {
                 filePaneTabStrip(paneID)
             }
 
-            if editorSession.document != nil && editorSession.paneID == paneID {
-                VimEditorView(session: editorSession)
+            if !editorCoversAllPanes && editorSession.document != nil && editorSession.paneID == paneID {
+                editorView
             } else {
             FilePane(
                 model: paneModel,
                 paneID: paneID,
                 isActivePane: activePane == paneID,
                 isKeyboardTarget: activePane == paneID && activeArea == .files,
+                isListingCovered: (editorSession.document != nil && editorCoversAllPanes) || (isQuickPreviewPresented && (quickPreviewCoversAllPanes || quickPreviewPaneID == paneID)),
                 columnWidths: fileColumnWidthsBinding(for: paneID),
                 columnConfiguration: FileListColumnConfiguration(rawValue: fileColumnConfigurationRaw),
                 activate: {
@@ -144,9 +168,14 @@ extension TerminalFileManagerView {
             }
         }
         .id(paneID)
+        .overlay {
+            if isQuickPreviewPresented && !quickPreviewCoversAllPanes && quickPreviewPaneID == paneID {
+                quickPreviewView
+            }
+        }
         .onAppear {
             let session = editorSession
-            paneModel.canLeaveEditor = { [weak session] in session?.close() ?? true }
+            paneModel.canLeaveEditor = { [weak session] in session?.close(ifOwning: paneID) ?? true }
         }
     }
 

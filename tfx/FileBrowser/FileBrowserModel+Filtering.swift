@@ -42,8 +42,8 @@ extension FileBrowserModel {
         let sourceRevision = itemSourceRevision
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase
         let showsHiddenFiles = showHiddenFiles
-        let key = sortKey
-        let ascending = sortAscending
+        let key = effectiveSortKey
+        let ascending = effectiveSortAscending
         let snapshot = sortedDirectorySnapshot.flatMap {
             $0.matches(sortKey: key, ascending: ascending, showsHiddenFiles: showsHiddenFiles) ? $0 : nil
         }

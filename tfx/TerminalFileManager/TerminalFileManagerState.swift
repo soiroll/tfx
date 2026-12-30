@@ -8,7 +8,12 @@ extension TerminalFileManagerView {
             BrowserPaneID(rawValue: activePaneRawValue) ?? .left
         }
         nonmutating set {
-            guard activePane == newValue || editorSession.close() else { return }
+            if activePane != newValue && isQuickPreviewPresented && !quickPreviewCoversAllPanes {
+                isQuickPreviewPresented = false
+            }
+            if activePane != newValue && !editorSession.owns(newValue) {
+                editorSession.releaseFocus()
+            }
             activePaneRawValue = newValue.rawValue
         }
     }
@@ -18,6 +23,12 @@ extension TerminalFileManagerView {
             ActiveArea(rawValue: activeAreaRawValue) ?? .files
         }
         nonmutating set {
+            if activeArea != newValue && isQuickPreviewPresented && !quickPreviewCoversAllPanes {
+                isQuickPreviewPresented = false
+            }
+            if activeArea != newValue && newValue != .files {
+                editorSession.releaseFocus()
+            }
             activeAreaRawValue = newValue.rawValue
         }
     }
@@ -96,6 +107,12 @@ extension TerminalFileManagerView {
             horizontalSplit: vertical ? isHorizontalSplitVisible : visible,
             activePane: activePane
         )
+        // Changing the split re-parents the in-pane native text view.
+        // Confirm edits before removing the owner or rebuilding its view.
+        if let owner = editorSession.paneID,
+           !newPanes.contains(owner) || !editorCoversAllPanes {
+            guard editorSession.close() else { return }
+        }
         if vertical {
             fileSplitDragStart = nil
             if visible { fileSplitRatio = 0.5 }
@@ -185,7 +202,23 @@ extension TerminalFileManagerView {
     /// search field, folder tree, or terminal.
     func focusFilePane() {
         activeArea = .files
-        activeModel.ensureFileSelection()
+        isSearchFocused = false
+        isTerminalInputFocused = false
+        if editorCoversAllPanes, let owner = editorSession.paneID {
+            activePane = owner
+        }
+        if editorSession.owns(activePane) {
+            editorSession.focus()
+        } else {
+            editorSession.releaseFocus()
+            activeModel.ensureFileSelection()
+        }
+    }
+
+    func activateEditorPane() {
+        guard let pane = editorSession.paneID else { return }
+        activePane = pane
+        activeArea = .files
         isSearchFocused = false
         isTerminalInputFocused = false
     }
@@ -242,7 +275,7 @@ extension TerminalFileManagerView {
     func deactivateTerminalPaneIfNeeded() {
         isTerminalInputFocused = false
         if activeArea == .terminal {
-            activeArea = .files
+            focusFilePane()
         }
     }
 
@@ -265,7 +298,7 @@ extension TerminalFileManagerView {
     func onFolderTreeVisibilityChange(from oldValue: Bool, to newValue: Bool) {
         guard oldValue != newValue else { return }
         if !newValue, activeArea == .folderTree {
-            activeArea = .files
+            focusFilePane()
         }
     }
 

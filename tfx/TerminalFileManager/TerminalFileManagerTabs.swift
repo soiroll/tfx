@@ -39,35 +39,38 @@ struct RestoredFilePaneTabs {
 }
 
 extension TerminalFileManagerView {
-    static func restoredTabs(forKey key: String, fallback: URL) -> RestoredFilePaneTabs {
+    static func restoredTabs(forKey key: String, fallback: URL, store: PortablePreferences = .shared) -> RestoredFilePaneTabs {
         let fallbackTab = FilePaneTab(directory: fallback)
         guard
-            let data = PortablePreferences.shared.data(forKey: key),
+            let data = store.data(forKey: key),
             let snapshot = try? JSONDecoder().decode(PersistedFilePaneTabs.self, from: data)
         else {
             return RestoredFilePaneTabs(tabs: [fallbackTab], activeIndex: 0)
         }
 
-        let tabs = snapshot.paths.compactMap { path -> FilePaneTab? in
+        let indexedTabs = snapshot.paths.enumerated().compactMap { index, path -> (Int, FilePaneTab)? in
             guard !path.isEmpty else { return nil }
             let url = URL(fileURLWithPath: path).standardizedFileURL
             if let safeParent = safeRestorationParentForTabs(forPrivacyProtectedUserDirectory: url) {
-                return FilePaneTab(directory: safeParent)
+                return (index, FilePaneTab(directory: safeParent))
             }
 
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return nil
             }
-            return FilePaneTab(directory: url)
+            return (index, FilePaneTab(directory: url))
         }
 
-        guard !tabs.isEmpty else {
+        guard !indexedTabs.isEmpty else {
             return RestoredFilePaneTabs(tabs: [fallbackTab], activeIndex: 0)
         }
 
-        let activeIndex = min(max(snapshot.activeIndex, 0), tabs.count - 1)
-        return RestoredFilePaneTabs(tabs: tabs, activeIndex: activeIndex)
+        let requestedIndex = min(max(snapshot.activeIndex, 0), snapshot.paths.count - 1)
+        let activeIndex = indexedTabs.indices.min {
+            abs(indexedTabs[$0].0 - requestedIndex) < abs(indexedTabs[$1].0 - requestedIndex)
+        } ?? 0
+        return RestoredFilePaneTabs(tabs: indexedTabs.map(\.1), activeIndex: activeIndex)
     }
 
     static func startupDirectory(_ configuredURL: URL?) -> URL? {
@@ -157,15 +160,17 @@ extension TerminalFileManagerView {
     }
 
     func switchToTab(_ tab: FilePaneTab, in paneID: BrowserPaneID) {
-        guard editorSession.close() else { return }
-        activePane = paneID
-        activeArea = .files
         let sourceID = activeTabID(for: paneID)
         let model = modelForPane(paneID)
         guard sourceID != tab.id else {
+            activePane = paneID
+            focusFilePane()
             model.cancelPendingNavigation()
             return
         }
+        guard editorSession.close(ifOwning: paneID) else { return }
+        activePane = paneID
+        activeArea = .files
         updateActiveTabDirectory(model.currentDirectory, for: paneID)
         guard let destination = tabs(for: paneID).first(where: { $0.id == tab.id }) else { return }
         let paneTabs = tabsBinding(for: paneID)
@@ -183,8 +188,8 @@ extension TerminalFileManagerView {
     }
 
     func openNewTab(in paneID: BrowserPaneID? = nil) {
-        guard editorSession.close() else { return }
         let paneID = paneID ?? activePane
+        guard editorSession.close(ifOwning: paneID) else { return }
         modelForPane(paneID).cancelPendingNavigation()
         updateActiveTabDirectory(modelForPane(paneID).currentDirectory, for: paneID)
         var paneTabs = tabs(for: paneID)
@@ -199,13 +204,13 @@ extension TerminalFileManagerView {
     }
 
     func closeActiveTab(in paneID: BrowserPaneID? = nil) {
-        guard editorSession.close() else { return }
         let paneID = paneID ?? activePane
         var paneTabs = tabs(for: paneID)
         guard paneTabs.count > 1 else {
             closeSingleTabPaneIfPossible(paneID)
             return
         }
+        guard editorSession.close(ifOwning: paneID) else { return }
 
         let model = modelForPane(paneID)
         let closingID = activeTabID(for: paneID)
@@ -240,10 +245,10 @@ extension TerminalFileManagerView {
     }
 
     func closeSingleTabPaneIfPossible(_ paneID: BrowserPaneID) {
-        guard editorSession.close() else { return }
         let panes = visiblePaneIDs
         guard panes.count == 2, panes.contains(paneID),
               let other = panes.first(where: { $0 != paneID }) else { return }
+        guard editorSession.close() else { return }
         activePane = other
         activeArea = .files
         if isSplitViewVisible {

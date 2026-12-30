@@ -11,20 +11,48 @@ final class VimEditorSession: ObservableObject {
     @Published var text = ""
     @Published var message = ""
     @Published var prompt: String?
+    private(set) var editID = UUID()
     var paneID: BrowserPaneID?
     init() { EditorSessionRegistry.sessions.add(self) }
-    var restoreEditorFocus: (() -> Void)?
+    weak var textView: VimTextView?
+    weak var promptField: NSTextField?
     var submitPrompt: ((String) -> Void)?
     var didSave: (() -> Void)?
+    private var isClosing = false
     var isDirty: Bool { document.map { $0.encoded(text) != $0.original } ?? false }
 
     func open(_ document: EditorDocument, pane: BrowserPaneID) {
-        self.document = document
+        editID = UUID()
         text = document.text
         paneID = pane
         mode = .normal
         prompt = nil
         message = ""
+        self.document = document
+    }
+
+    func owns(_ pane: BrowserPaneID) -> Bool {
+        document != nil && paneID == pane
+    }
+
+    func close(ifOwning pane: BrowserPaneID) -> Bool {
+        !owns(pane) || close()
+    }
+
+    func focus() {
+        guard document != nil else { return }
+        let target: NSView? = prompt == nil ? textView : promptField
+        if let target { target.window?.makeFirstResponder(target) }
+    }
+
+    func releaseFocus() {
+        if let textView, let window = textView.window, window.firstResponder === textView {
+            window.makeFirstResponder(nil)
+        }
+        if let promptField, let window = promptField.window,
+           window.firstResponder === promptField || window.firstResponder === promptField.currentEditor() {
+            window.makeFirstResponder(nil)
+        }
     }
 
     @discardableResult
@@ -42,6 +70,10 @@ final class VimEditorSession: ObservableObject {
 
     @discardableResult
     func close(force: Bool = false) -> Bool {
+        guard document != nil else { return true }
+        guard !isClosing else { return false }
+        isClosing = true
+        defer { isClosing = false }
         if !force && isDirty {
             let alert = NSAlert()
             alert.messageText = "Save changes to \(document?.url.lastPathComponent ?? "file")?"
@@ -54,14 +86,21 @@ final class VimEditorSession: ObservableObject {
             default: return false
             }
         }
+        releaseFocus()
         document = nil
         paneID = nil
+        textView = nil
+        promptField = nil
+        submitPrompt = nil
+        didSave = nil
         return true
     }
 }
 
 struct VimEditorView: View {
     @ObservedObject var session: VimEditorSession
+    let activate: () -> Void
+    let cycleFocus: (Bool) -> Void
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -71,11 +110,11 @@ struct VimEditorView: View {
                 Button("Save") { session.save() }
                 Button("Close") { session.close() }
             }.padding(8)
-            VimEditorText(session: session).id(session.document?.url)
+            VimEditorText(session: session, activate: activate, cycleFocus: cycleFocus).id(session.editID)
             HStack {
                 if session.prompt != nil {
                     Text(String(session.prompt?.prefix(1) ?? ""))
-                    VimPromptField(session: session)
+                    VimPromptField(session: session, activate: activate, cycleFocus: cycleFocus)
                 } else {
                     Text(session.mode.rawValue).fontWeight(.bold)
                 }
@@ -83,18 +122,22 @@ struct VimEditorView: View {
                 Spacer()
             }.font(.system(.caption, design: .monospaced)).padding(8)
         }
-        .background(EditorPointerGuard(session: session))
     }
 }
 
 /// A native field editor handles IME composition and submits the committed text.
 struct VimPromptField: NSViewRepresentable {
     let session: VimEditorSession
+    let activate: () -> Void
+    let cycleFocus: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: String((session.prompt ?? "").dropFirst()))
+        let field = VimPromptTextField(string: String((session.prompt ?? "").dropFirst()))
+        field.activate = activate
+        session.promptField = field
+        context.coordinator.cycleFocus = cycleFocus
         field.isBordered = false
         field.drawsBackground = false
         field.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
@@ -102,17 +145,31 @@ struct VimPromptField: NSViewRepresentable {
         field.target = context.coordinator
         field.action = #selector(Coordinator.submit(_:))
         field.cell?.sendsActionOnEndEditing = false
-        DispatchQueue.main.async { [weak field] in
-            guard let field else { return }
-            field.window?.makeFirstResponder(field)
+        DispatchQueue.main.async { [weak field, weak session] in
+            guard let field, let session, session.promptField === field, session.prompt != nil else { return }
+            session.focus()
         }
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {}
+    func updateNSView(_ field: NSTextField, context: Context) {
+        (field as? VimPromptTextField)?.activate = activate
+        context.coordinator.cycleFocus = cycleFocus
+    }
+
+    private final class VimPromptTextField: NSTextField {
+        var activate: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted { activate?() }
+            return accepted
+        }
+    }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         let session: VimEditorSession
+        var cycleFocus: ((Bool) -> Void)?
 
         init(session: VimEditorSession) { self.session = session }
 
@@ -123,9 +180,18 @@ struct VimPromptField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            guard commandSelector == #selector(NSResponder.cancelOperation(_:)), !textView.hasMarkedText() else { return false }
+            guard !textView.hasMarkedText() else { return false }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                cycleFocus?(false)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                cycleFocus?(true)
+                return true
+            }
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
             session.prompt = nil
-            session.restoreEditorFocus?()
+            session.focus()
             return true
         }
     }
@@ -133,19 +199,18 @@ struct VimPromptField: NSViewRepresentable {
 
 struct VimEditorText: NSViewRepresentable {
     @ObservedObject var session: VimEditorSession
+    let activate: () -> Void
+    let cycleFocus: (Bool) -> Void
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         let text = VimTextView()
         text.session = session
+        text.activate = activate
+        text.cycleFocus = cycleFocus
+        session.textView = text
         session.submitPrompt = { [weak text] prompt in text?.executePrompt(prompt) }
-        session.restoreEditorFocus = { [weak text, weak session] in
-            DispatchQueue.main.async {
-                guard let text, let session, session.document != nil, session.prompt == nil else { return }
-                text.window?.makeFirstResponder(text)
-            }
-        }
         text.string = session.text
         text.isRichText = false
         text.isAutomaticQuoteSubstitutionEnabled = false
@@ -162,18 +227,25 @@ struct VimEditorText: NSViewRepresentable {
         text.minSize = NSSize(width: 0, height: 0)
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         scroll.documentView = text
-        DispatchQueue.main.async { text.window?.makeFirstResponder(text) }
+        DispatchQueue.main.async { [weak text, weak session] in
+            guard let text, let session, session.textView === text else { return }
+            session.focus()
+        }
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? VimTextView else { return }
         text.session = session
+        text.activate = activate
+        text.cycleFocus = cycleFocus
         text.needsDisplay = true
     }
 }
 
 final class VimTextView: NSTextView {
     weak var session: VimEditorSession?
+    var activate: (() -> Void)?
+    var cycleFocus: ((Bool) -> Void)?
     var pending = ""
     var register = ""
     var lineRegister = false
@@ -182,6 +254,19 @@ final class VimTextView: NSTextView {
     var search = ""
     var searchOrigin = 0
     var source: NSString { string as NSString }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { activate?() }
+        return accepted
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if session?.mode == .visual || session?.mode == .visualLine {
+            session?.mode = .normal
+        }
+        super.mouseDown(with: event)
+    }
 
     override func setSelectedRange(_ charRange: NSRange) {
         super.setSelectedRange(charRange)
@@ -228,13 +313,17 @@ final class VimTextView: NSTextView {
         }
         if event.keyCode == 53 {
             pending = ""
-            if session.prompt != nil { session.prompt = nil; session.restoreEditorFocus?(); return }
+            if session.prompt != nil { session.prompt = nil; session.focus(); return }
             if session.mode == .normal { session.close(); return }
             session.mode = .normal
             setSelectedRange(NSRange(location: min(selectedRange().location, source.length), length: 0))
             return
         }
         if session.mode == .insert { super.keyDown(with: event); return }
+        if event.keyCode == 48, event.modifierFlags.intersection([.control, .option]).isEmpty {
+            cycleFocus?(event.modifierFlags.contains(.shift))
+            return
+        }
         if event.modifierFlags.contains(.control) {
             if key == "r" { undoManager?.redo() }
             return
@@ -347,7 +436,7 @@ final class VimTextView: NSTextView {
             search = String(prompt.dropFirst())
             find(reverse: false)
         }
-        session.restoreEditorFocus?()
+        session.focus()
     }
 
     private func previousCharacter(_ index: Int) -> Int {

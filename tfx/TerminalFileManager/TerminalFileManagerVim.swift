@@ -5,12 +5,20 @@ extension TerminalFileManagerView {
     func openEditorOrPreview() {
         guard editorSession.close(), let item = activeModel.primarySelectedItem, item.name != ".." else { return }
         guard activeModel.selectedItems.count == 1, let document = try? EditorDocument.open(item.url) else {
-            isQuickPreviewPresented = true
+            showQuickPreview()
             return
         }
         let models = visiblePaneIDs.map { modelForPane($0) }
         editorSession.didSave = { models.forEach { $0.reload() } }
+        editorCoversAllPanes = previewConfigurationStore.configuration.quickPreviewScope.coversAllPanes(isEditor: true)
         editorSession.open(document, pane: activePane)
+    }
+
+    func showQuickPreview() {
+        guard editorSession.close() else { return }
+        quickPreviewPaneID = activePane
+        quickPreviewCoversAllPanes = previewConfigurationStore.configuration.quickPreviewScope.coversAllPanes(isEditor: false)
+        isQuickPreviewPresented = true
     }
 
     func handleVimKey(_ event: NSEvent) -> Bool {

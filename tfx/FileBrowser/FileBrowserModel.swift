@@ -53,6 +53,9 @@ final class FileBrowserModel: ObservableObject {
     @Published var errorMessage = ""
     @Published var searchText = "" {
         didSet {
+            if sortKey == .dimensions && !trimmedSearchQuery.isEmpty {
+                filterSortCancellation?.cancel()
+            }
             if searchesSubfolders {
                 stopSubfolderSearch()
                 reload()
@@ -88,6 +91,36 @@ final class FileBrowserModel: ObservableObject {
                 applyFiltersAndSortImmediately()
             }
         }
+    }
+    @Published private(set) var dimensionsColumnVisible = true
+    @Published private(set) var isFileListVisible = false
+
+    var allowsImageDimensions: Bool {
+        dimensionsColumnVisible && isFileListVisible && trimmedSearchQuery.isEmpty && !searchesSubfolders && !isBrowsingArchive
+    }
+
+    var effectiveSortKey: FileSortKey {
+        sortKey == .dimensions && !allowsImageDimensions ? .fastName : sortKey
+    }
+
+    var effectiveSortAscending: Bool {
+        effectiveSortKey != sortKey || sortAscending
+    }
+
+    func setDimensionsColumnVisible(_ visible: Bool) {
+        guard dimensionsColumnVisible != visible else { return }
+        dimensionsColumnVisible = visible
+        guard !visible, sortKey == .dimensions else { return }
+        filterSortCancellation?.cancel()
+        sortKey = .fastName
+        sortAscending = true
+    }
+
+    func setFileListVisible(_ visible: Bool) {
+        guard isFileListVisible != visible else { return }
+        isFileListVisible = visible
+        guard sortKey == .dimensions, !isSubfolderSearchRunning else { return }
+        applyFiltersAndSortImmediately()
     }
     @Published var expandedFolders: Set<URL> = []
     @Published var folderChildrenCache: [URL: [URL]] = [:]

@@ -43,6 +43,9 @@ struct TerminalFileManagerView: View {
     @State var isFileListSettingsPresented = false
     @State var isEditorSettingsPresented = false
     @State var isQuickPreviewPresented = false
+    @State var quickPreviewCoversAllPanes = true
+    @State var quickPreviewPaneID = BrowserPaneID.left
+    @State var editorCoversAllPanes = false
     @StateObject var editorSession = VimEditorSession()
     @State var vimPending = ""
     @State var vimPendingTime: Date?
@@ -55,6 +58,7 @@ struct TerminalFileManagerView: View {
     @Environment(\.theme) var theme
     @EnvironmentObject var shortcutStore: ShortcutStore
     @EnvironmentObject var userCommandStore: UserCommandStore
+    @EnvironmentObject var previewConfigurationStore: PreviewConfigurationStore
 
     init(launchArguments: AppLaunchArguments.Parsed = AppLaunchArguments.parse()) {
         let defaults = PortablePreferences.shared
@@ -63,90 +67,31 @@ struct TerminalFileManagerView: View {
             launchConfiguration.startupLayout = startupLayout
         }
         let homeURL = URL(fileURLWithPath: NSHomeDirectory())
-        let leftURL = launchArguments.initialDirectory ?? Self.restoredDirectory(forKey: "TerminalFileManager.leftDirectory", fallback: homeURL)
-        let restoredRightURL = Self.restoredDirectory(forKey: "TerminalFileManager.rightDirectory", fallback: leftURL)
-        let configuredSplitRightTabs = Self.startupTabs(
-            launchConfiguration.startupRightFolderURLs
+        let left = Self.startupLeftTabs(
+            initialDirectory: launchArguments.initialDirectory,
+            fallback: Self.restoredDirectory(forKey: "TerminalFileManager.leftDirectory", fallback: homeURL)
         )
-        let restoredLeftTabs = Self.restoredTabs(
-            forKey: "TerminalFileManager.leftTabs",
-            fallback: leftURL
+        let right = Self.startupRightTabs(
+            configuration: launchConfiguration,
+            fallback: Self.restoredDirectory(forKey: "TerminalFileManager.rightDirectory", fallback: left.activeDirectory),
+            leftDirectory: left.activeDirectory
         )
-        let restoredRightTabs = Self.restoredTabs(
-            forKey: "TerminalFileManager.rightTabs",
-            fallback: restoredRightURL
-        )
-        let leftTab = FilePaneTab(directory: leftURL)
-        let initialLeftTabs: [FilePaneTab]
-        let initialRightTabs: [FilePaneTab]
-        let initialLeftActiveTabID: FilePaneTab.ID
-        let initialRightActiveTabID: FilePaneTab.ID
-        let initialLeftDirectory: URL
-        let initialRightDirectory: URL
-        let initialSplitViewVisible: Bool
-
-        switch launchConfiguration.startupLayout {
-        case .single:
-            initialLeftTabs = [leftTab]
-            initialRightTabs = [FilePaneTab(directory: leftURL)]
-            initialLeftActiveTabID = leftTab.id
-            initialRightActiveTabID = initialRightTabs[0].id
-            initialLeftDirectory = leftURL
-            initialRightDirectory = leftURL
-            initialSplitViewVisible = false
-        case .split:
-            let splitRightTabs: [FilePaneTab]
-            let splitRightActiveTabID: FilePaneTab.ID
-            let splitRightDirectory: URL
-            if let configuredSplitRightTabs {
-                splitRightTabs = configuredSplitRightTabs.tabs
-                splitRightActiveTabID = configuredSplitRightTabs.activeTabID
-                splitRightDirectory = configuredSplitRightTabs.activeDirectory
-            } else {
-                splitRightTabs = restoredRightTabs.tabs
-                splitRightActiveTabID = restoredRightTabs.activeTabID
-                splitRightDirectory = restoredRightTabs.activeDirectory
-            }
-            initialLeftTabs = [leftTab]
-            initialRightTabs = splitRightTabs
-            initialLeftActiveTabID = leftTab.id
-            initialRightActiveTabID = splitRightActiveTabID
-            initialLeftDirectory = leftURL
-            initialRightDirectory = splitRightDirectory
-            initialSplitViewVisible = true
-        case .restore:
-            initialLeftTabs = restoredLeftTabs.tabs
-            initialRightTabs = restoredRightTabs.tabs
-            initialLeftActiveTabID = restoredLeftTabs.activeTabID
-            initialRightActiveTabID = restoredRightTabs.activeTabID
-            initialLeftDirectory = restoredLeftTabs.activeDirectory
-            initialRightDirectory = restoredRightTabs.activeDirectory
-            initialSplitViewVisible = defaults.bool(forKey: "TerminalFileManager.isSplitViewVisible")
-        }
+        let initialLeftDirectory = left.activeDirectory
+        let initialRightDirectory = right.activeDirectory
 
         let restoresLayout = launchConfiguration.startupLayout == .restore
+        let initialSplitViewVisible = launchConfiguration.startupLayout == .split
+            || (restoresLayout && defaults.bool(forKey: "TerminalFileManager.isSplitViewVisible"))
         let initialHorizontalSplitVisible = restoresLayout
             && defaults.bool(forKey: "TerminalFileManager.isHorizontalSplitVisible")
-        let initialActivePane = restoresLayout
+        let initialActivePane = restoresLayout && launchArguments.initialDirectory == nil
             ? defaults.string(forKey: "TerminalFileManager.activePane").flatMap(BrowserPaneID.init(rawValue:)) ?? .left
             : .left
-        let bottomLeftURL = Self.restoredDirectory(
-            forKey: "TerminalFileManager.bottomLeftDirectory", fallback: initialLeftDirectory
+        let bottomLeft = Self.startupBottomTabs(
+            pane: .bottomLeft, fallback: initialLeftDirectory, restoresLayout: restoresLayout
         )
-        let bottomRightURL = Self.restoredDirectory(
-            forKey: "TerminalFileManager.bottomRightDirectory", fallback: initialRightDirectory
-        )
-        let initialBottomLeftTabs = Self.restoredTabs(
-            forKey: "TerminalFileManager.bottomLeftTabs", fallback: bottomLeftURL
-        )
-        let initialBottomRightTabs = Self.restoredTabs(
-            forKey: "TerminalFileManager.bottomRightTabs", fallback: bottomRightURL
-        )
-        let bottomLeft = restoresLayout ? initialBottomLeftTabs : RestoredFilePaneTabs(
-            tabs: [FilePaneTab(directory: initialLeftDirectory)], activeIndex: 0
-        )
-        let bottomRight = restoresLayout ? initialBottomRightTabs : RestoredFilePaneTabs(
-            tabs: [FilePaneTab(directory: initialRightDirectory)], activeIndex: 0
+        let bottomRight = Self.startupBottomTabs(
+            pane: .bottomRight, fallback: initialRightDirectory, restoresLayout: restoresLayout
         )
 
         _leftModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: initialLeftDirectory))
@@ -154,12 +99,12 @@ struct TerminalFileManagerView: View {
         _bottomLeftModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: bottomLeft.activeDirectory))
         _bottomRightModel = StateObject(wrappedValue: FileBrowserModel(initialDirectory: bottomRight.activeDirectory))
         _terminalModel = StateObject(wrappedValue: BuiltInTerminalModel(currentDirectory: initialLeftDirectory))
-        _leftTabs = State(initialValue: initialLeftTabs)
-        _rightTabs = State(initialValue: initialRightTabs)
+        _leftTabs = State(initialValue: left.tabs)
+        _rightTabs = State(initialValue: right.tabs)
         _bottomLeftTabs = State(initialValue: bottomLeft.tabs)
         _bottomRightTabs = State(initialValue: bottomRight.tabs)
-        _leftActiveTabID = State(initialValue: initialLeftActiveTabID)
-        _rightActiveTabID = State(initialValue: initialRightActiveTabID)
+        _leftActiveTabID = State(initialValue: left.activeTabID)
+        _rightActiveTabID = State(initialValue: right.activeTabID)
         _bottomLeftActiveTabID = State(initialValue: bottomLeft.activeTabID)
         _bottomRightActiveTabID = State(initialValue: bottomRight.activeTabID)
 
@@ -180,6 +125,38 @@ struct TerminalFileManagerView: View {
             launchArguments: launchArguments,
             launchConfiguration: launchConfiguration
         )
+    }
+
+    static func startupLeftTabs(
+        initialDirectory: URL?, fallback: @autoclosure () -> URL, store: PortablePreferences = .shared
+    ) -> RestoredFilePaneTabs {
+        if let initialDirectory {
+            return RestoredFilePaneTabs(tabs: [FilePaneTab(directory: initialDirectory)], activeIndex: 0)
+        }
+        return restoredTabs(forKey: "TerminalFileManager.leftTabs", fallback: fallback(), store: store)
+    }
+
+    static func startupRightTabs(
+        configuration: AppLaunchConfiguration, fallback: @autoclosure () -> URL,
+        leftDirectory: URL, store: PortablePreferences = .shared
+    ) -> RestoredFilePaneTabs {
+        switch configuration.startupLayout {
+        case .single:
+            return RestoredFilePaneTabs(tabs: [FilePaneTab(directory: leftDirectory)], activeIndex: 0)
+        case .split:
+            if let configured = startupTabs(configuration.startupRightFolderURLs) { return configured }
+        case .restore:
+            break
+        }
+        return restoredTabs(forKey: "TerminalFileManager.rightTabs", fallback: fallback(), store: store)
+    }
+
+    private static func startupBottomTabs(pane: BrowserPaneID, fallback: URL, restoresLayout: Bool) -> RestoredFilePaneTabs {
+        guard restoresLayout else {
+            return RestoredFilePaneTabs(tabs: [FilePaneTab(directory: fallback)], activeIndex: 0)
+        }
+        let directory = restoredDirectory(forKey: "TerminalFileManager.\(pane.rawValue)Directory", fallback: fallback)
+        return restoredTabs(forKey: "TerminalFileManager.\(pane.rawValue)Tabs", fallback: directory)
     }
 
     private static var hasAppliedStartupOverrides = false
@@ -250,7 +227,7 @@ struct TerminalFileManagerView: View {
     ///     folder name field appearing to auto-commit before
     ///     the user can type a single character).
     private var keyboardHandlerEnabled: Bool {
-        guard editorSession.document == nil else { return false }
+        guard editorSession.document == nil || activeArea != .files || (!editorCoversAllPanes && !editorSession.owns(activePane)) else { return false }
         guard !isSearchFocused else { return false }
         guard activeArea != .terminal else { return false }
         if visiblePaneIDs.contains(where: { modelForPane($0).inlineNameEdit != nil }) { return false }
@@ -260,6 +237,9 @@ struct TerminalFileManagerView: View {
     private var lifecycleView: AnyView {
         AnyView(baseView
             .onAppear(perform: handleAppear)
+            .onChange(of: fileColumnConfigurationRaw) { _, _ in
+                updateDimensionsColumnVisibility()
+            }
             .onChange(of: openDirectoryRouter.request) {
                 openRequestedDirectoryIfNeeded()
             }
@@ -361,14 +341,6 @@ struct TerminalFileManagerView: View {
             }
 
             FileOperationStatusBar()
-        }
-        .overlay {
-            if isQuickPreviewPresented {
-                QuickPreviewOverlay(items: activeModel.selectedItems) {
-                    isQuickPreviewPresented = false
-                }
-                .zIndex(10)
-            }
         }
     }
 
@@ -548,7 +520,13 @@ struct TerminalFileManagerView: View {
         if paneID == activePane { isSearchFocused = false }
     }
 
+    private func updateDimensionsColumnVisibility() {
+        let visible = FileListColumnConfiguration(rawValue: fileColumnConfigurationRaw).isVisible(.dimensions)
+        [leftModel, rightModel, bottomLeftModel, bottomRightModel].forEach { $0.setDimensionsColumnVisible(visible) }
+    }
+
     private func handleAppear() {
+        updateDimensionsColumnVisibility()
         openRequestedDirectoryIfNeeded()
         applyStartupFocusIfNeeded()
         installDebugPaneToggleObserverIfNeeded()
@@ -613,6 +591,16 @@ struct TerminalFileManagerView: View {
     private func applyStartupFocusIfNeeded() {
         guard !hasAppliedStartupFocus else { return }
         hasAppliedStartupFocus = true
+
+        // Startup tabs may override the saved session without any navigation
+        // or tab changes. Record the visible panes even in that case.
+        for pane in visiblePaneIDs {
+            persistTabs(for: pane)
+            let directory = modelForPane(pane).currentDirectory.path
+            if PortablePreferences.shared.string(forKey: directoryStorageKey(for: pane)) != directory {
+                PortablePreferences.shared.set(directory, forKey: directoryStorageKey(for: pane))
+            }
+        }
 
         // Pending an open-from-Finder request always wins; that path sets
         // its own focus through `openRequestedDirectoryIfNeeded`.

@@ -148,7 +148,7 @@ struct FilePaneHeaderRow: View {
         HStack(spacing: 4) {
             Text(column.headerTitle)
             if isActiveSortColumn(column) {
-                Image(systemName: model.sortAscending ? "chevron.up" : "chevron.down")
+                Image(systemName: model.effectiveSortAscending ? "chevron.up" : "chevron.down")
                     .font(design.fonts.swiftUIFont(for: .caption, weight: .semibold))
             }
         }
@@ -159,7 +159,7 @@ struct FilePaneHeaderRow: View {
     }
 
     private func isActiveSortColumn(_ column: FileListColumn) -> Bool {
-        column.sortKey == model.sortKey || (column == .name && model.sortKey == .name)
+        column.sortKey == model.effectiveSortKey || (column == .name && model.effectiveSortKey == .name)
     }
 
     /// Toggle sort: clicking the active sort column flips direction,
@@ -167,7 +167,8 @@ struct FilePaneHeaderRow: View {
     /// resets to ascending.
     private func toggleSort(for column: FileListColumn) {
         guard let key = column.sortKey else { return }
-        if isActiveSortColumn(column) {
+        guard key != .dimensions || model.allowsImageDimensions else { return }
+        if isActiveSortColumn(column) && model.sortKey == model.effectiveSortKey {
             model.sortAscending.toggle()
         } else {
             model.sortKey = key

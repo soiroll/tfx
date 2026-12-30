@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 struct ImagePixelDimensions: Sendable {
     nonisolated let width: Int
@@ -31,6 +32,28 @@ struct ImagePixelDimensions: Sendable {
 }
 
 enum FileImageDimensions {
+    nonisolated private static let listingReader = ListingReader()
+
+    nonisolated static func isListingCandidate(_ item: FileItem) -> Bool {
+        guard !item.isDirectory, !item.isArchiveEntry, !item.isSymbolicLink, !item.isFinderAlias,
+              let type = UTType(filenameExtension: item.url.pathExtension) else { return false }
+        return type.conforms(to: .image)
+    }
+
+    nonisolated static func listingDimensions(for item: FileItem, cancellation: FilterSortCancellation) -> ImagePixelDimensions? {
+        guard isListingCandidate(item), !cancellation.isCancelled else { return nil }
+        return listingReader.queue.sync { listingReader.read(item, cancellation: cancellation) }
+    }
+
+    nonisolated static func listingDimensionsAsync(for item: FileItem, cancellation: FilterSortCancellation) async -> ImagePixelDimensions? {
+        guard isListingCandidate(item), !cancellation.isCancelled else { return nil }
+        return await withCheckedContinuation { continuation in
+            listingReader.queue.async {
+                continuation.resume(returning: listingReader.read(item, cancellation: cancellation))
+            }
+        }
+    }
+
     nonisolated static func dimensions(for url: URL) -> ImagePixelDimensions? {
         guard url.isFileURL,
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
@@ -47,6 +70,43 @@ enum FileImageDimensions {
     nonisolated static func text(for url: URL) -> String {
         guard let dimensions = dimensions(for: url) else { return "-" }
         return "\(dimensions.width) × \(dimensions.height)"
+    }
+
+    /// The listing's lazy cells and pixel-count sorts share a single worker
+    /// and a bounded cache. A reload supplies fresh metadata generations.
+    nonisolated private final class ListingReader: @unchecked Sendable {
+        let queue = DispatchQueue(label: "tfx.listing-image-dimensions", qos: .utility)
+        private let cache = NSCache<NSUUID, Result>()
+
+        private final class Result {
+            let dimensions: ImagePixelDimensions?
+            init(_ dimensions: ImagePixelDimensions?) { self.dimensions = dimensions }
+        }
+
+        init() { cache.countLimit = 4_096 }
+
+        /// Called on `queue`. Cancelled requests do not open a file or cache
+        /// a result. An ImageIO operation already running must finish first.
+        func read(_ item: FileItem, cancellation: FilterSortCancellation) -> ImagePixelDimensions? {
+            guard !cancellation.isCancelled else { return nil }
+            let key = item.metadataGeneration as NSUUID
+            if let result = cache.object(forKey: key) { return result.dimensions }
+
+            let url = URL(fileURLWithPath: item.url.path)
+            let values = try? url.resourceValues(forKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey,
+                .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey
+            ])
+            guard values?.isRegularFile == true,
+                  values?.isSymbolicLink != true, values?.isAliasFile != true,
+                  values?.ubiquitousItemDownloadingStatus != .notDownloaded,
+                  !cancellation.isCancelled else { return nil }
+
+            let dimensions = FileImageDimensions.dimensions(for: url)
+            guard !cancellation.isCancelled else { return nil }
+            cache.setObject(Result(dimensions), forKey: key)
+            return dimensions
+        }
     }
 }
 #endif

@@ -146,6 +146,7 @@ struct FilePaneFileList: View {
                 isDropTarget: model.isDropTargetDirectory(item.url),
                 columns: visibleColumns,
                 columnWidths: columnWidths,
+                allowsImageDimensions: model.allowsImageDimensions,
                 gitStatus: model.gitStatus(for: item),
                 isEditingName: isEditingName,
                 commitNameEdit: { model.commitInlineNameEdit(text: $0) },
