@@ -48,6 +48,12 @@ struct ParentDirectoryRow: View {
                 .frame(width: columnWidth(column), alignment: column.alignment)
                 .clipped()
                 .foregroundStyle(theme.secondaryForeground)
+        case .dimensions:
+            Text("-")
+                .lineLimit(1)
+                .frame(width: columnWidth(column), alignment: column.alignment)
+                .clipped()
+                .foregroundStyle(theme.secondaryForeground)
         case .kind:
             Text("Parent Folder")
                 .lineLimit(1)

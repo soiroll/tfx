@@ -21,6 +21,16 @@ enum FileBrowserFilterSort {
         ) else { return nil }
 
         guard !cancellation.isCancelled else { return nil }
+        let dimensionsByID: [FileItem.ID: ImagePixelDimensions]
+        if sortKey == .dimensions {
+            guard let loadedDimensions = imageDimensionsByID(for: filteredItems, cancellation: cancellation) else {
+                return nil
+            }
+            dimensionsByID = loadedDimensions
+        } else {
+            dimensionsByID = [:]
+        }
+
         if filteredItems.count > 1 {
             var comparisonsUntilCheck = 256
             do {
@@ -30,7 +40,10 @@ enum FileBrowserFilterSort {
                         guard !cancellation.isCancelled else { throw SortError.cancelled }
                         comparisonsUntilCheck = 256
                     }
-                    return compareForSort(lhs, rhs, sortKey: sortKey, sortAscending: sortAscending)
+                    return compareForSort(
+                        lhs, rhs, sortKey: sortKey, sortAscending: sortAscending,
+                        dimensionsByID: dimensionsByID
+                    )
                 }
             } catch {
                 return nil
@@ -72,7 +85,8 @@ enum FileBrowserFilterSort {
         _ lhs: FileItem,
         _ rhs: FileItem,
         sortKey: FileSortKey,
-        sortAscending: Bool
+        sortAscending: Bool,
+        dimensionsByID: [FileItem.ID: ImagePixelDimensions]
     ) -> Bool {
         if lhs.isDirectory != rhs.isDirectory {
             return lhs.isDirectory
@@ -87,6 +101,17 @@ enum FileBrowserFilterSort {
             result = comparePlainStrings(lhs.searchName, rhs.searchName)
         case .size:
             result = lhs.size == rhs.size ? .orderedSame : (lhs.size < rhs.size ? .orderedAscending : .orderedDescending)
+        case .dimensions:
+            switch (dimensionsByID[lhs.id], dimensionsByID[rhs.id]) {
+            case let (lhsDimensions?, rhsDimensions?):
+                result = lhsDimensions.compare(to: rhsDimensions)
+            case (nil, nil):
+                result = .orderedSame
+            case (nil, _?):
+                return false
+            case (_?, nil):
+                return true
+            }
         case .kind:
             result = comparePlainStrings(lhs.kindSortKey, rhs.kindSortKey)
         case .modified:
@@ -100,6 +125,23 @@ enum FileBrowserFilterSort {
         }
 
         return sortAscending ? result == .orderedAscending : result == .orderedDescending
+    }
+
+    nonisolated private static func imageDimensionsByID(
+        for items: [FileItem],
+        cancellation: FilterSortCancellation
+    ) -> [FileItem.ID: ImagePixelDimensions]? {
+        var dimensionsByID: [FileItem.ID: ImagePixelDimensions] = [:]
+        dimensionsByID.reserveCapacity(items.count)
+
+        for item in items {
+            if cancellation.isCancelled { return nil }
+            guard !item.isDirectory, !item.isArchiveEntry,
+                  let dimensions = FileImageDimensions.dimensions(for: item.url) else { continue }
+            dimensionsByID[item.id] = dimensions
+        }
+
+        return cancellation.isCancelled ? nil : dimensionsByID
     }
 
     nonisolated private static func comparePlainStrings(_ lhs: String, _ rhs: String) -> ComparisonResult {

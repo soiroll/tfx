@@ -1,5 +1,7 @@
 #if os(macOS)
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import tfx
 
@@ -27,6 +29,24 @@ struct FileBrowserFilterSortTests {
         return FileItem(url: url)
     }
 
+    private static func writeImage(_ name: String, width: Int, height: Int, in dir: URL) throws -> FileItem {
+        let url = dir.appendingPathComponent(name)
+        let context = try #require(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return FileItem(url: url)
+    }
+
     @Test
     func filteringSortedSnapshotPreservesAllSortOrders() throws {
         let dir = try Self.makeTempDir()
@@ -38,7 +58,7 @@ struct FileBrowserFilterSortTests {
             Self.writeFolder("alpha folder", in: dir),
             Self.writeFile("beta.txt", in: dir)
         ]
-        for key in [FileSortKey.fastName, .name, .size, .kind, .modified, .created] {
+        for key in [FileSortKey.fastName, .name, .size, .dimensions, .kind, .modified, .created] {
             for ascending in [true, false] {
                 for hidden in [true, false] {
                     let sorted = try #require(FileBrowserFilterSort.filteredAndSortedItems(
@@ -193,6 +213,37 @@ struct FileBrowserFilterSortTests {
 
         let names = result?.map(\.name)
         #expect(names == ["beta.txt", "alpha.txt"])
+    }
+
+    @Test
+    func dimensionsSortUsesTotalPixelCountAndKeepsUnknownsLast() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let largerAreaButNarrow = try Self.writeImage("large-area.png", width: 2, height: 100, in: dir)
+        let equalAreaButWide = try Self.writeImage("wide-tie.png", width: 10, height: 20, in: dir)
+        let smallerArea = try Self.writeImage("small-area.png", width: 10, height: 10, in: dir)
+        let nonImage = try Self.writeFile("notes.txt", in: dir)
+        let folder = try Self.writeFolder("folder", in: dir)
+
+        let ascending = FileBrowserFilterSort.filteredAndSortedItems(
+            [largerAreaButNarrow, nonImage, smallerArea, equalAreaButWide, folder],
+            query: "",
+            showsHiddenFiles: false,
+            sortKey: .dimensions,
+            sortAscending: true,
+            cancellation: FilterSortCancellation()
+        )
+        let descending = FileBrowserFilterSort.filteredAndSortedItems(
+            [largerAreaButNarrow, nonImage, smallerArea, equalAreaButWide, folder],
+            query: "",
+            showsHiddenFiles: false,
+            sortKey: .dimensions,
+            sortAscending: false,
+            cancellation: FilterSortCancellation()
+        )
+
+        #expect(ascending?.map(\.name) == ["folder", "small-area.png", "large-area.png", "wide-tie.png", "notes.txt"])
+        #expect(descending?.map(\.name) == ["folder", "wide-tie.png", "large-area.png", "small-area.png", "notes.txt"])
     }
 }
 #endif

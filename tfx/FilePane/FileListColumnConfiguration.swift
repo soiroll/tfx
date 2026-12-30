@@ -5,7 +5,7 @@ struct FileListColumnConfiguration {
     private(set) var orderedColumns: [FileListColumn]
     private(set) var visibleColumns: Set<FileListColumn>
 
-    static let defaultColumns: [FileListColumn] = [.gitStatus, .icon, .name, .size, .kind, .tags, .modified, .mode, .created, .permissions]
+    static let defaultColumns: [FileListColumn] = [.gitStatus, .icon, .name, .size, .dimensions, .kind, .tags, .modified, .mode, .created, .permissions]
     static let defaultRawValue = defaultColumns.map { "\($0.rawValue):1" }.joined(separator: ",")
 
     init(rawValue: String) {

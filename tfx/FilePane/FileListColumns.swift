@@ -6,6 +6,7 @@ enum FileListColumn: String, CaseIterable, Identifiable {
     case mode
     case name
     case size
+    case dimensions
     case kind
     case tags
     case gitStatus
@@ -25,6 +26,8 @@ enum FileListColumn: String, CaseIterable, Identifiable {
             return "Name"
         case .size:
             return "Size"
+        case .dimensions:
+            return "Dimensions"
         case .kind:
             return "Kind"
         case .tags:
@@ -50,6 +53,8 @@ enum FileListColumn: String, CaseIterable, Identifiable {
             return "NAME"
         case .size:
             return "SIZE"
+        case .dimensions:
+            return "DIMENSIONS"
         case .kind:
             return "KIND"
         case .tags:
@@ -80,6 +85,8 @@ enum FileListColumn: String, CaseIterable, Identifiable {
             return 320
         case .size:
             return 96
+        case .dimensions:
+            return 132
         case .kind:
             return 120
         case .tags:
@@ -113,6 +120,8 @@ enum FileListColumn: String, CaseIterable, Identifiable {
             return 720
         case .size:
             return 180
+        case .dimensions:
+            return 240
         case .kind:
             return 280
         case .tags:
@@ -128,7 +137,7 @@ enum FileListColumn: String, CaseIterable, Identifiable {
 
     var alignment: Alignment {
         switch self {
-        case .size:
+        case .size, .dimensions:
             return .trailing
         default:
             return .leading
@@ -147,6 +156,7 @@ enum FileListColumn: String, CaseIterable, Identifiable {
         switch self {
         case .name: return .fastName
         case .size: return .size
+        case .dimensions: return .dimensions
         case .kind: return .kind
         case .modified: return .modified
         case .created: return .created

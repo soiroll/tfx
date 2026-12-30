@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import ImageIO
 import SwiftUI
 import Testing
 @testable import tfx
@@ -345,6 +346,49 @@ struct TerminalFileManagerLayoutTests {
 
         let narrowName = FileListColumnWidths(rawValue: "name:40")
         #expect(narrowName.width(for: .name) == 40)
+    }
+
+    @Test
+    func dimensionsColumnIsVisibleInDefaultAndExistingConfigurations() {
+        let defaults = FileListColumnConfiguration(rawValue: FileListColumnConfiguration.defaultRawValue)
+        let existing = FileListColumnConfiguration(rawValue: "name:1,size:1,kind:1")
+
+        #expect(defaults.isVisible(.dimensions))
+        #expect(existing.isVisible(.dimensions))
+        #expect(FileListColumn.dimensions.sortKey == .dimensions)
+
+        var hiddenDimensions = defaults
+        hiddenDimensions.setVisible(false, for: .dimensions)
+        let restored = FileListColumnConfiguration(rawValue: hiddenDimensions.rawValue)
+        #expect(!restored.isVisible(.dimensions))
+    }
+
+    @Test
+    func imageDimensionsReadsPixelSizeAndReturnsDashForNonImages() throws {
+        let imageURL = FileManager.default.temporaryDirectory.appendingPathComponent("dimensions-\(UUID().uuidString).png")
+        let textURL = FileManager.default.temporaryDirectory.appendingPathComponent("dimensions-\(UUID().uuidString).txt")
+        defer {
+            try? FileManager.default.removeItem(at: imageURL)
+            try? FileManager.default.removeItem(at: textURL)
+        }
+
+        let context = try #require(CGContext(
+            data: nil,
+            width: 3,
+            height: 2,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(imageURL as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        try Data("not an image".utf8).write(to: textURL)
+
+        #expect(FileImageDimensions.text(for: imageURL) == "3 × 2")
+        #expect(FileImageDimensions.text(for: textURL) == "-")
     }
 
     @Test

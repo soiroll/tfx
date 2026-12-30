@@ -31,6 +31,7 @@ struct FileRow: View, Equatable {
             && lhs.columns == rhs.columns
             && lhs.columnWidths == rhs.columnWidths
             && lhs.gitStatus == rhs.gitStatus
+            && lhs.imageDimensions == rhs.imageDimensions
             && lhs.isEditingName == rhs.isEditingName
     }
 
@@ -62,6 +63,7 @@ struct FileRow: View, Equatable {
     @Environment(\.theme) private var theme
     @State private var draftName = ""
     @State private var permissionMetadata: RowPermissionMetadata?
+    @State private var imageDimensions: RowImageDimensions?
 
     private var permissionTaskID: UUID? {
         guard !item.isArchiveEntry, columns.contains(.permissions) || columns.contains(.mode) else { return nil }
@@ -71,6 +73,16 @@ struct FileRow: View, Equatable {
     private var currentPermissionMetadata: RowPermissionMetadata? {
         guard permissionMetadata?.generation == permissionTaskID else { return nil }
         return permissionMetadata
+    }
+
+    private var imageDimensionsTaskID: UUID? {
+        guard columns.contains(.dimensions), !item.isDirectory, !item.isArchiveEntry else { return nil }
+        return item.metadataGeneration
+    }
+
+    private var currentImageDimensions: String {
+        guard imageDimensions?.generation == imageDimensionsTaskID else { return "-" }
+        return imageDimensions?.text ?? "-"
     }
 
     var body: some View {
@@ -91,6 +103,18 @@ struct FileRow: View, Equatable {
             }.value
             guard !Task.isCancelled else { return }
             permissionMetadata = metadata.map { RowPermissionMetadata(generation: generation, permissions: $0.permissions, mode: $0.mode) }
+        }
+        .task(id: imageDimensionsTaskID) {
+            guard let generation = imageDimensionsTaskID else {
+                imageDimensions = nil
+                return
+            }
+            let url = item.url
+            let text = await Task.detached(priority: .utility) {
+                FileImageDimensions.text(for: url)
+            }.value
+            guard !Task.isCancelled, item.metadataGeneration == generation else { return }
+            imageDimensions = RowImageDimensions(generation: generation, text: text)
         }
     }
 
@@ -113,6 +137,13 @@ struct FileRow: View, Equatable {
                 .clipped()
         case .size:
             Text(item.sizeText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: columnWidth(column), alignment: column.alignment)
+                .clipped()
+                .foregroundStyle(theme.secondaryForeground)
+        case .dimensions:
+            Text(currentImageDimensions)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: columnWidth(column), alignment: column.alignment)
@@ -407,6 +438,11 @@ private final class CommitCancelTextField: NSTextField {
             super.keyDown(with: event)
         }
     }
+}
+
+private struct RowImageDimensions: Equatable {
+    let generation: UUID
+    let text: String
 }
 
 #endif

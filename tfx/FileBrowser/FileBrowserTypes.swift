@@ -71,6 +71,7 @@ enum FileSortKey: String, CaseIterable, Identifiable {
     case fastName
     case name
     case size
+    case dimensions
     case kind
     case modified
     case created
@@ -87,6 +88,8 @@ enum FileSortKey: String, CaseIterable, Identifiable {
             return "Name (Natural)"
         case .size:
             return "Size"
+        case .dimensions:
+            return "Dimensions"
         case .kind:
             return "Kind"
         case .modified:

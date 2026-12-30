@@ -1,7 +1,6 @@
 #if os(macOS)
 import Foundation
 import Security
-import ImageIO
 import SwiftUI
 
 struct PreviewFileInfo: Equatable, Sendable {
@@ -172,16 +171,8 @@ enum PreviewFileInfoLoader {
             accessed: FileDisplayTextCache.shared.dateText(for: values?.contentAccessDate),
             permissions: permissions,
             signature: signature,
-            dimensions: imageDimensions(for: url)
+            dimensions: FileImageDimensions.text(for: url)
         )
-    }
-
-    nonisolated private static func imageDimensions(for url: URL) -> String {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
-              let height = properties[kCGImagePropertyPixelHeight] as? NSNumber else { return "-" }
-        return "\(width.intValue) × \(height.intValue)"
     }
 
     nonisolated private static func sizeText(byteCount: Int64?, isDirectory: Bool) -> String {
