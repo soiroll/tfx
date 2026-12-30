@@ -168,6 +168,7 @@ struct VimEditorText: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? VimTextView else { return }
         text.session = session
+        text.needsDisplay = true
     }
 }
 
@@ -181,6 +182,37 @@ final class VimTextView: NSTextView {
     var search = ""
     var searchOrigin = 0
     var source: NSString { string as NSString }
+
+    override func setSelectedRange(_ charRange: NSRange) {
+        super.setSelectedRange(charRange)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let session, session.mode == .normal, selectedRange().length == 0,
+              let layoutManager, let textContainer else { return }
+        let location = min(selectedRange().location, source.length)
+        var rect: NSRect
+        if location < source.length {
+            let range = source.rangeOfComposedCharacterSequence(at: location)
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+        } else {
+            rect = layoutManager.extraLineFragmentRect
+            if rect.isEmpty {
+                let previous = location > 0 ? source.rangeOfComposedCharacterSequence(at: location - 1) : NSRange(location: 0, length: 0)
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: previous, actualCharacterRange: nil)
+                let previousRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect = NSRect(x: previousRect.maxX, y: previousRect.minY, width: 7, height: max(previousRect.height, font?.pointSize ?? 13))
+            }
+        }
+        rect.origin.x += textContainerOrigin.x
+        rect.origin.y += textContainerOrigin.y
+        rect.size.width = max(3, min(rect.width, 20))
+        NSColor.controlAccentColor.withAlphaComponent(0.45).setFill()
+        rect.fill(using: .sourceOver)
+    }
 
     override func didChangeText() {
         super.didChangeText()
