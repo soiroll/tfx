@@ -359,6 +359,8 @@ struct TerminalFileManagerView: View {
             GeometryReader { geometry in
                 mainLayout(in: geometry)
             }
+
+            FileOperationStatusBar()
         }
         .overlay {
             if isQuickPreviewPresented {
@@ -641,6 +643,83 @@ struct TerminalFileManagerView: View {
         activeArea = .files
         activeModel.navigate(to: directory, opensParentForFiles: true)
         NSApp.activate()
+    }
+}
+
+/// Window-wide operation feedback stays below the terminal and never covers file rows.
+private struct FileOperationStatusBar: View {
+    @ObservedObject private var registry = FileOperationRegistry.shared
+    @State private var isDetailsPresented = false
+    @Environment(\.design) private var design
+    @Environment(\.theme) private var theme
+
+    private var activeOperations: [FileOperationProgressViewModel] {
+        registry.visibleOperations.filter { !$0.state.isFinished }
+            .sorted { $0.startedAt < $1.startedAt }
+    }
+
+    private var latestResult: FileOperationProgressViewModel? {
+        registry.visibleOperations.filter { $0.state.isFinished }
+            .max { ($0.finishedAt ?? $0.startedAt) < ($1.finishedAt ?? $1.startedAt) }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if let operation = activeOperations.first ?? latestResult {
+                Button {
+                    isDetailsPresented.toggle()
+                } label: {
+                    FileOperationStatusSummary(operation: operation)
+                }
+                .buttonStyle(.plain)
+                .help("Show file operation details")
+                .popover(isPresented: $isDetailsPresented, arrowEdge: .top) {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(activeOperations) { operation in
+                                FileOperationProgressCard(operation: operation)
+                            }
+                            if let latestResult {
+                                FileOperationProgressCard(operation: latestResult)
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(width: 480, height: 240)
+                }
+            }
+        }
+        .font(design.fonts.swiftUIFont(for: .statusLine))
+        .foregroundStyle(theme.statusLineForegroundActive)
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(theme.statusLineBackground.opacity(design.opacity.background))
+        .overlay(alignment: .top) {
+            Rectangle().fill(theme.paneBorderInactive).frame(height: 1)
+        }
+    }
+}
+
+private struct FileOperationStatusSummary: View {
+    @ObservedObject var operation: FileOperationProgressViewModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(operation.kind.title)
+            Text(operation.cancellationRequested && !operation.state.isFinished
+                 ? String(localized: "Cancelling…") : operation.state.title)
+            if !operation.state.isFinished {
+                Text(max(0, min(1, operation.fractionCompleted)), format: .percent.precision(.fractionLength(0)))
+            }
+            if !operation.currentFileName.isEmpty {
+                Text(operation.currentFileName)
+                    .truncationMode(.middle)
+            }
+        }
+        .lineLimit(1)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -4,7 +4,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FilePane: View {
-    @ObservedObject private var operationRegistry = FileOperationRegistry.shared
     @ObservedObject var model: FileBrowserModel
     let paneID: BrowserPaneID
     let isActivePane: Bool
@@ -154,28 +153,6 @@ struct FilePane: View {
                     lineWidth: model.isPaneDropTarget ? 3 : 0
                 )
         )
-        .overlay(alignment: .bottom) {
-            if isActivePane && !operationRegistry.visibleOperations.isEmpty {
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(operationRegistry.visibleOperations.filter { !$0.state.isFinished }) { op in
-                            FileOperationProgressCard(operation: op)
-                        }
-                        DisclosureGroup("Operation history") {
-                            ForEach(operationRegistry.visibleOperations.filter { $0.state.isFinished }) { op in
-                                FileOperationProgressCard(operation: op)
-                            }
-                            Button("Clear history") {
-                                operationRegistry.dismissFinished()
-                            }
-                        }
-                    }
-                    .padding(10)
-                }
-                .frame(maxHeight: 240)
-                .background(theme.statusLineBackground)
-            }
-        }
         .onAppear {
             model.prefetchVisibleMetadata(for: visibleColumns)
         }
