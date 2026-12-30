@@ -2,6 +2,7 @@
 import Foundation
 import Security
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PreviewFileInfo: Equatable, Sendable {
     let name: String
@@ -55,7 +56,7 @@ struct PreviewFileInfoView: View {
                 alignment: .leading,
                 spacing: 4
             ) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                ForEach(Array(visibleItems.enumerated()), id: \.offset) { _, item in
                     infoRow(label(for: item), value(for: item))
                 }
             }
@@ -73,6 +74,15 @@ struct PreviewFileInfoView: View {
             guard !Task.isCancelled, loadID == request else { return }
             info = nextInfo
         }
+    }
+
+    private var visibleItems: [PreviewConfiguration.InfoItem] {
+        items.filter { $0 != .dimensions || Self.showsDimensions(for: url, isDirectory: isDirectory) }
+    }
+
+    nonisolated static func showsDimensions(for url: URL, isDirectory: Bool) -> Bool {
+        guard !isDirectory, let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .image)
     }
 
     private func label(for item: PreviewConfiguration.InfoItem) -> LocalizedStringResource {
@@ -171,7 +181,7 @@ enum PreviewFileInfoLoader {
             accessed: FileDisplayTextCache.shared.dateText(for: values?.contentAccessDate),
             permissions: permissions,
             signature: signature,
-            dimensions: FileImageDimensions.text(for: url)
+            dimensions: PreviewFileInfoView.showsDimensions(for: url, isDirectory: isDirectory) ? FileImageDimensions.text(for: url) : "-"
         )
     }
 
