@@ -136,26 +136,11 @@ struct FileRow: View, Equatable {
                 .frame(width: columnWidth(column), alignment: column.alignment)
                 .clipped()
         case .size:
-            Text(item.sizeText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(item.sizeText, column: column)
         case .dimensions:
-            Text(currentImageDimensions)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(currentImageDimensions, column: column)
         case .kind:
-            Text(item.kindText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(item.kindText, column: column)
         case .tags:
             tagsCell
                 .frame(width: columnWidth(column), alignment: column.alignment)
@@ -163,27 +148,21 @@ struct FileRow: View, Equatable {
             gitStatusCell
                 .frame(width: columnWidth(column), alignment: column.alignment)
         case .modified:
-            Text(item.modifiedText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(item.modifiedText, column: column)
         case .created:
-            Text(item.createdText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(item.createdText, column: column)
         case .permissions:
-            Text(currentPermissionMetadata?.permissions ?? "-")
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: columnWidth(column), alignment: column.alignment)
-                .clipped()
-                .foregroundStyle(theme.secondaryForeground)
+            secondaryTextCell(currentPermissionMetadata?.permissions ?? "-", column: column)
         }
+    }
+
+    private func secondaryTextCell(_ text: String, column: FileListColumn) -> some View {
+        Text(text)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: columnWidth(column), alignment: column.alignment)
+            .clipped()
+            .foregroundStyle(theme.secondaryForeground)
     }
 
     private func columnWidth(_ column: FileListColumn) -> CGFloat {

@@ -21,17 +21,17 @@ enum FileBrowserFilterSort {
         ) else { return nil }
 
         guard !cancellation.isCancelled else { return nil }
-        let dimensionsByID: [FileItem.ID: ImagePixelDimensions]
-        if sortKey == .dimensions {
-            guard let loadedDimensions = imageDimensionsByID(for: filteredItems, cancellation: cancellation) else {
-                return nil
-            }
-            dimensionsByID = loadedDimensions
-        } else {
-            dimensionsByID = [:]
-        }
-
         if filteredItems.count > 1 {
+            let dimensionsByID: [FileItem.ID: ImagePixelDimensions]
+            if sortKey == .dimensions {
+                guard let loadedDimensions = imageDimensionsByID(for: filteredItems, cancellation: cancellation) else {
+                    return nil
+                }
+                dimensionsByID = loadedDimensions
+            } else {
+                dimensionsByID = [:]
+            }
+
             var comparisonsUntilCheck = 256
             do {
                 try filteredItems.sort { lhs, rhs in
