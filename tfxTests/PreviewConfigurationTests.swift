@@ -32,6 +32,37 @@ struct PreviewConfigurationTests {
     }
 
     @Test
+    func omittedPreviewSettingsPreserveDefaultScopeAndMetadata() throws {
+        let configuration = try PreviewConfigurationLoader.parse("[preview]\ndefault = \"auto\"")
+
+        #expect(configuration.quickPreviewScope == .auto)
+        #expect(configuration.quickPreviewScope.coversAllPanes(isEditor: false))
+        #expect(!configuration.quickPreviewScope.coversAllPanes(isEditor: true))
+        #expect(!configuration.hideMetadataWhenRendered)
+    }
+
+    @Test(arguments: ["auto", "active", "all"])
+    func parsesQuickPreviewScopeForPreviewAndEditor(scope: String) throws {
+        let configuration = try PreviewConfigurationLoader.parse("""
+        [preview]
+        quickPreviewScope = "\(scope)"
+        hideMetadataWhenRendered = true
+        """)
+
+        #expect(configuration.quickPreviewScope.rawValue == scope)
+        #expect(configuration.quickPreviewScope.coversAllPanes(isEditor: false) == (scope != "active"))
+        #expect(configuration.quickPreviewScope.coversAllPanes(isEditor: true) == (scope == "all"))
+        #expect(configuration.hideMetadataWhenRendered)
+    }
+
+    @Test(arguments: ["quickPreviewScope = \"window\"", "hideMetadataWhenRendered = \"true\"", "hideMetadataWhenRendered = 1"])
+    func rejectsInvalidPreviewSettings(assignment: String) {
+        #expect(throws: PreviewConfigurationError.self) {
+            _ = try PreviewConfigurationLoader.parse("[preview]\n\(assignment)")
+        }
+    }
+
+    @Test
     func modeForURLUsesExtensionOverrideBeforeDefault() throws {
         let configuration = try PreviewConfigurationLoader.parse("""
         version = 1

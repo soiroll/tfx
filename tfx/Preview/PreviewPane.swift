@@ -11,7 +11,6 @@ struct PreviewPane: View {
     let urls: [URL]
     var directoryURLs: Set<URL> = []
     var showsFileInfo = true
-    @State private var readyPrimaryPreviewID: String?
     @State private var approvedExternalImageSelection: [URL]?
     private var allowsExternalImages: Bool {
         approvedExternalImageSelection == urls.map(\.standardizedFileURL)
@@ -22,7 +21,6 @@ struct PreviewPane: View {
     /// appears for files in this set.
     @State private var markdownURLsWithExternalImages: Set<URL> = []
     @PortableStorage("Preview.showsRawSource") private var showsRawSource = false
-    private let primaryPreviewDelayNanoseconds: UInt64 = 120_000_000
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
     @EnvironmentObject private var previewConfigurationStore: PreviewConfigurationStore
@@ -43,17 +41,15 @@ struct PreviewPane: View {
     private var content: some View {
         Group {
             if urls.count == 1, let url = urls.first {
-                VStack(spacing: 0) {
-                    if !isDirectory(url) {
-                        primaryPreview(for: url)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        QuickPreviewFolderListing(url: url)
-                    }
-                    if showsFileInfo && !previewConfigurationStore.configuration.infoItems.isEmpty {
-                        PreviewFileInfoView(url: url, isDirectory: isDirectory(url), items: previewConfigurationStore.configuration.infoItems)
-                    }
+                SingleItemPreview(
+                    url: url,
+                    isDirectory: isDirectory(url),
+                    infoItems: showsFileInfo ? previewConfigurationStore.configuration.infoItems : [],
+                    hideMetadataWhenRendered: previewConfigurationStore.configuration.hideMetadataWhenRendered
+                ) { isRendered in
+                    preview(for: url, isRendered: isRendered)
                 }
+                .id(primaryPreviewTaskID(for: url))
             } else if !urls.isEmpty {
                 VStack(spacing: 0) {
                     ScrollView {
@@ -87,16 +83,16 @@ struct PreviewPane: View {
             }
         }
         .onChange(of: urls) {
-            resetPreviewStateAfterViewUpdate()
+            resetExternalImageApprovalAfterViewUpdate()
         }
         .onChange(of: directoryURLs) {
-            resetPrimaryPreviewAfterViewUpdate()
+            resetExternalImageApprovalAfterViewUpdate()
         }
         .onChange(of: showsRawSource) {
-            resetPrimaryPreviewAfterViewUpdate()
+            resetExternalImageApprovalAfterViewUpdate()
         }
         .onChange(of: previewConfigurationStore.configuration) {
-            resetPrimaryPreviewAfterViewUpdate()
+            resetExternalImageApprovalAfterViewUpdate()
         }
         .task(id: markdownURLs) {
             await detectExternalImages()
@@ -138,73 +134,45 @@ struct PreviewPane: View {
         markdownURLsWithExternalImages = found
     }
 
-    @ViewBuilder
-    private func primaryPreview(for url: URL) -> some View {
-        let requestID = primaryPreviewTaskID(for: url)
-        if readyPrimaryPreviewID == requestID {
-            preview(for: url)
-        } else {
-            DeferredPreviewPlaceholder(url: url)
-                .task(id: primaryPreviewTaskID(for: url)) {
-                    try? await Task.sleep(nanoseconds: primaryPreviewDelayNanoseconds)
-                    guard !Task.isCancelled else { return }
-                    readyPrimaryPreviewID = requestID
-                }
-        }
-    }
-
-    private func resetPreviewStateAfterViewUpdate() {
+    private func resetExternalImageApprovalAfterViewUpdate() {
         Task { @MainActor in
             await Task.yield()
-            readyPrimaryPreviewID = nil
-            approvedExternalImageSelection = nil
-        }
-    }
-
-    private func resetPrimaryPreviewAfterViewUpdate() {
-        Task { @MainActor in
-            await Task.yield()
-            readyPrimaryPreviewID = nil
             approvedExternalImageSelection = nil
         }
     }
 
     @ViewBuilder
-    private func preview(for url: URL) -> some View {
-        if isDirectory(url) {
+    private func preview(for url: URL, isRendered: Binding<Bool>) -> some View {
+        let mode = previewMode(for: url)
+        let display = Self.previewDisplay(
+            mode: mode,
+            showsRawSource: showsRawSource,
+            supportsRawSourceToggle: Self.supportsRawSourceToggle(url, mode: mode)
+        )
+
+        switch display {
+        case .noPreview:
             noPreviewView
-        } else {
-            let mode = previewMode(for: url)
-            let display = Self.previewDisplay(
-                mode: mode,
-                showsRawSource: showsRawSource,
-                supportsRawSourceToggle: Self.supportsRawSourceToggle(url, mode: mode)
-            )
-
-            switch display {
-            case .noPreview:
-                noPreviewView
-            case .rawSource:
-                RawTextPreview(url: url)
-            case .rendered:
-                renderedPreview(for: url)
-            }
+        case .rawSource:
+            RawTextPreview(url: url)
+        case .rendered:
+            renderedPreview(for: url, isRendered: isRendered)
         }
     }
 
     @ViewBuilder
-    private func renderedPreview(for url: URL) -> some View {
+    private func renderedPreview(for url: URL, isRendered: Binding<Bool>) -> some View {
         switch PreviewKindCache.shared.kind(for: url) {
         case .pdf:
             PDFPreview(url: url)
         case .video:
             VideoPreview(url: url)
         case .markdown:
-            MarkdownPreview(url: url, allowsExternalImages: shouldAllowExternalImages(for: url))
+            MarkdownPreview(url: url, allowsExternalImages: shouldAllowExternalImages(for: url), isRendered: isRendered)
         case .csv:
-            CSVPreview(url: url)
+            CSVPreview(url: url, isRendered: isRendered)
         case .json:
-            JSONPreview(url: url)
+            JSONPreview(url: url, isRendered: isRendered)
         case .text:
             RawTextPreview(url: url)
         case .quickLook:
@@ -329,7 +297,7 @@ struct PreviewPane: View {
 
     private func primaryPreviewTaskID(for url: URL) -> String {
         let configuration = previewConfigurationStore.configuration
-        return "\(url.standardizedFileURL.path)|\(showsRawSource)|\(allowsExternalImages)|\(configuration.mode(for: url).rawValue)|\(configuration.markdownExternalImages.rawValue)"
+        return "\(url.standardizedFileURL.path)|\(isDirectory(url))|\(showsRawSource)|\(allowsExternalImages)|\(configuration.mode(for: url).rawValue)|\(configuration.markdownExternalImages.rawValue)"
     }
 
     private func shouldShowRawSource(for url: URL) -> Bool {
@@ -401,6 +369,44 @@ struct PreviewPane: View {
         }
         let ext = url.pathExtension.lowercased()
         return ext == "html" || ext == "htm"
+    }
+}
+
+/// The request identity supplied by PreviewPane scopes both the debounce and
+/// render completion to the selected file and mode. A previous renderer cannot
+/// hide metadata for a new selection or a switch back to source.
+private struct SingleItemPreview<Content: View>: View {
+    let url: URL
+    let isDirectory: Bool
+    let infoItems: [PreviewConfiguration.InfoItem]
+    let hideMetadataWhenRendered: Bool
+    @ViewBuilder let content: (Binding<Bool>) -> Content
+    @State private var isReady = false
+    @State private var isRendered = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isDirectory {
+                QuickPreviewFolderListing(url: url)
+            } else {
+                Group {
+                    if isReady {
+                        content($isRendered)
+                    } else {
+                        DeferredPreviewPlaceholder(url: url)
+                            .task {
+                                try? await Task.sleep(nanoseconds: 120_000_000)
+                                guard !Task.isCancelled else { return }
+                                isReady = true
+                            }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if !infoItems.isEmpty && !(hideMetadataWhenRendered && isRendered) {
+                PreviewFileInfoView(url: url, isDirectory: isDirectory, items: infoItems)
+            }
+        }
     }
 }
 

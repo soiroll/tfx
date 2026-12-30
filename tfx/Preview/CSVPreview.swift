@@ -10,6 +10,7 @@ import SwiftUI
 /// rows.
 struct CSVPreview: View {
     let url: URL
+    var isRendered: Binding<Bool> = .constant(false)
 
     @State private var rows: [[String]] = []
     @State private var isTruncated = false
@@ -100,6 +101,7 @@ struct CSVPreview: View {
         tooLargeMessage = nil
         rows = []
         isTruncated = false
+        isRendered.wrappedValue = false
 
         let delimiter: Character = newURL.pathExtension.lowercased() == "tsv" ? "\t" : ","
         let target = newURL
@@ -132,6 +134,13 @@ struct CSVPreview: View {
                     guard loadedURL == newURL else { return }
                     rows = parsed
                     isTruncated = truncated
+                    isLoading = false
+                    isRendered.wrappedValue = true
+                }
+            case .unreadable:
+                DispatchQueue.main.async {
+                    guard loadedURL == newURL else { return }
+                    loadFailed = true
                     isLoading = false
                 }
             }

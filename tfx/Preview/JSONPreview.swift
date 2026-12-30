@@ -11,6 +11,7 @@ import SwiftUI
 /// raw file contents are shown so the user can still inspect the file.
 struct JSONPreview: NSViewRepresentable {
     let url: URL
+    var isRendered: Binding<Bool> = .constant(false)
     @Environment(\.design) private var design
     @Environment(\.theme) private var theme
 
@@ -52,14 +53,21 @@ struct JSONPreview: NSViewRepresentable {
             let outcome = PreviewTextLoader.load(at: targetURL)
             guard !cancellation.isCancelled else { return }
             let displayed: String
+            let didRender: Bool
             switch outcome {
             case let .success(text):
                 // The shared loader returns a UTF-8 string; convert
                 // back to bytes for the JSON parser so the existing
                 // pretty-printer path stays untouched.
-                displayed = Self.prettyPrint(data: Data(text.utf8))
+                let formatted = Self.prettyPrint(data: Data(text.utf8))
+                displayed = formatted ?? text
+                didRender = formatted != nil
             case let .tooLarge(actualBytes):
                 displayed = PreviewTextLoader.tooLargeMessage(actualBytes: actualBytes)
+                didRender = false
+            case .unreadable:
+                displayed = String(localized: "Unable to read file")
+                didRender = false
             }
 
             DispatchQueue.main.async {
@@ -71,6 +79,7 @@ struct JSONPreview: NSViewRepresentable {
                 }
                 textView.string = displayed
                 textView.scroll(.zero)
+                isRendered.wrappedValue = didRender
             }
         }
     }
@@ -81,18 +90,16 @@ struct JSONPreview: NSViewRepresentable {
         coordinator.cancellation = nil
     }
 
-    private static func prettyPrint(data: Data) -> String {
+    private static func prettyPrint(data: Data) -> String? {
         guard
             let object = try? JSONSerialization.jsonObject(with: data, options: [.allowFragments]),
             let prettyData = try? JSONSerialization.data(
                 withJSONObject: object,
-                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]
             ),
             let prettyString = String(data: prettyData, encoding: .utf8)
         else {
-            // Parse failed — fall back to the raw bytes so the user can still
-            // inspect the file rather than seeing an empty pane.
-            return String(data: data, encoding: .utf8) ?? ""
+            return nil
         }
         return prettyString
     }

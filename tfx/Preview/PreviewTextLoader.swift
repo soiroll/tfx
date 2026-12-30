@@ -25,6 +25,7 @@ nonisolated enum PreviewTextLoader {
     enum Outcome {
         case success(String)
         case tooLarge(actualBytes: Int64)
+        case unreadable
     }
 
     static func load(at url: URL) -> Outcome {
@@ -38,7 +39,7 @@ nonisolated enum PreviewTextLoader {
         } catch let error as BoundedFileReader.SizeLimitExceeded {
             return .tooLarge(actualBytes: error.size)
         } catch {
-            return .success("")
+            return .unreadable
         }
     }
 

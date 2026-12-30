@@ -5,6 +5,7 @@ import WebKit
 struct MarkdownPreview: NSViewRepresentable {
     let url: URL
     let allowsExternalImages: Bool
+    var isRendered: Binding<Bool> = .constant(false)
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -36,6 +37,7 @@ struct MarkdownPreview: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
+        context.coordinator.isRendered = isRendered
         guard context.coordinator.currentURL != url ||
               context.coordinator.allowsExternalImages != allowsExternalImages else { return }
 
@@ -45,6 +47,7 @@ struct MarkdownPreview: NSViewRepresentable {
         context.coordinator.currentURL = url
         context.coordinator.allowsExternalImages = allowsExternalImages
         context.coordinator.generation += 1
+        context.coordinator.renderedNavigation = nil
         let generation = context.coordinator.generation
         let targetURL = url
         let allowsExternalImages = allowsExternalImages
@@ -58,15 +61,17 @@ struct MarkdownPreview: NSViewRepresentable {
             // multi-GB file (plus the HTML expansion on top)
             // could exhaust the process just by selecting it.
             let html: String
+            let didRender: Bool
             switch PreviewTextLoader.load(at: targetURL, limit: MarkdownHTMLRenderer.maxDocumentBytes) {
             case let .success(text):
-                guard let renderedHTML = MarkdownHTMLRenderer.htmlDocument(
+                guard let document = MarkdownHTMLRenderer.renderDocument(
                     for: text,
                     allowsExternalImages: allowsExternalImages,
                     baseDirectory: targetURL.deletingLastPathComponent(),
                     cancellation: cancellation
                 ) else { return }
-                html = renderedHTML
+                html = document.html
+                didRender = document.isRendered
             case let .tooLarge(actualBytes):
                 if actualBytes > PreviewTextLoader.maxBytes {
                     let message = MarkdownInlineHTML.escapeHTML(
@@ -76,6 +81,10 @@ struct MarkdownPreview: NSViewRepresentable {
                 } else {
                     html = MarkdownHTMLRenderer.oversizedDocumentHTML
                 }
+                didRender = false
+            case .unreadable:
+                html = MarkdownHTMLDocument.document(body: "<p>\(MarkdownInlineHTML.escapeHTML(String(localized: "Unable to read file")))</p>")
+                didRender = false
             }
             guard !cancellation.isCancelled else { return }
 
@@ -84,7 +93,8 @@ struct MarkdownPreview: NSViewRepresentable {
                 // baseURL nil: relative paths inside the rendered HTML
                 // (intentional or attacker-injected) cannot resolve to
                 // a `file://` URL and read arbitrary local files.
-                nsView.loadHTMLString(html, baseURL: nil)
+                let navigation = nsView.loadHTMLString(html, baseURL: nil)
+                context.coordinator.renderedNavigation = didRender ? navigation : nil
             }
         }
     }
@@ -93,6 +103,7 @@ struct MarkdownPreview: NSViewRepresentable {
         coordinator.generation += 1
         coordinator.cancellation?.cancel()
         coordinator.cancellation = nil
+        coordinator.renderedNavigation = nil
         nsView.stopLoading()
         nsView.loadHTMLString(MarkdownHTMLRenderer.loadingHTML, baseURL: nil)
     }
@@ -102,6 +113,27 @@ struct MarkdownPreview: NSViewRepresentable {
         var allowsExternalImages = false
         var generation = 0
         var cancellation: PreviewLoadCancellation?
+        var renderedNavigation: WKNavigation?
+        var isRendered: Binding<Bool> = .constant(false)
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let renderedNavigation, navigation === renderedNavigation else { return }
+            isRendered.wrappedValue = true
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard let renderedNavigation, navigation === renderedNavigation else { return }
+            isRendered.wrappedValue = false
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard let renderedNavigation, navigation === renderedNavigation else { return }
+            isRendered.wrappedValue = false
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            isRendered.wrappedValue = false
+        }
 
         /// Allow the initial `loadHTMLString` and the rendered document,
         /// but route any link click to `NSWorkspace` only when the link

@@ -93,6 +93,8 @@ struct RawTextPreview: NSViewRepresentable {
                 text = loaded
             case let .tooLarge(actualBytes):
                 text = PreviewTextLoader.tooLargeMessage(actualBytes: actualBytes)
+            case .unreadable:
+                text = String(localized: "Unable to read file")
             }
 
             DispatchQueue.main.async {

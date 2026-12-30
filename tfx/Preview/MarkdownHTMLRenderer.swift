@@ -4,6 +4,11 @@ import Foundation
 enum MarkdownHTMLRenderer {
     nonisolated static let maxDocumentBytes = 4 * 1024 * 1024
 
+    struct Result {
+        let html: String
+        let isRendered: Bool
+    }
+
     private enum TableAlignment {
         case leading
         case center
@@ -21,16 +26,29 @@ enum MarkdownHTMLRenderer {
         baseDirectory: URL? = nil,
         cancellation: PreviewLoadCancellation
     ) -> String? {
+        renderDocument(for: markdown, allowsExternalImages: allowsExternalImages, baseDirectory: baseDirectory, cancellation: cancellation)?.html
+    }
+
+    static func renderDocument(
+        for markdown: String,
+        allowsExternalImages: Bool = false,
+        baseDirectory: URL? = nil,
+        cancellation: PreviewLoadCancellation
+    ) -> Result? {
         guard !cancellation.isCancelled else { return nil }
         // HTML rendering may expand text greatly; raw source remains available.
         guard markdown.utf8.count <= maxDocumentBytes else {
-            return oversizedDocumentHTML
+            return Result(html: oversizedDocumentHTML, isRendered: false)
+        }
+        let lines = markdown.components(separatedBy: .newlines)
+        guard lines.count <= 50_000, lines.allSatisfy({ $0.utf8.count <= 64 * 1024 }) else {
+            return Result(html: oversizedDocumentHTML, isRendered: false)
         }
         let budget = MarkdownInlineHTML.ImageBudget(allowsExternalImages: allowsExternalImages)
-        guard let body = markdownToHTML(markdown, baseDirectory: baseDirectory, budget: budget, cancellation: cancellation) else { return nil }
+        guard let body = markdownToHTML(lines, baseDirectory: baseDirectory, budget: budget, cancellation: cancellation) else { return nil }
         guard !cancellation.isCancelled else { return nil }
 
-        return MarkdownHTMLDocument.document(body: body, allowsExternalImages: allowsExternalImages)
+        return Result(html: MarkdownHTMLDocument.document(body: body, allowsExternalImages: allowsExternalImages), isRendered: true)
     }
 
     nonisolated static var oversizedDocumentHTML: String {
@@ -40,7 +58,7 @@ enum MarkdownHTMLRenderer {
         )
     }
 
-    private static func markdownToHTML(_ markdown: String, baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget, cancellation: PreviewLoadCancellation) -> String? {
+    private static func markdownToHTML(_ lines: [String], baseDirectory: URL?, budget: MarkdownInlineHTML.ImageBudget, cancellation: PreviewLoadCancellation) -> String? {
         var html: [String] = []
         var paragraph: [String] = []
         var listItems: [String] = []
@@ -84,10 +102,6 @@ enum MarkdownHTMLRenderer {
             codeBlock.removeAll()
         }
 
-        let lines = markdown.components(separatedBy: .newlines)
-        guard lines.count <= 50_000, lines.allSatisfy({ $0.utf8.count <= 64 * 1024 }) else {
-            return "<p>Document too large for rendered preview. Use source view.</p>"
-        }
         var index = 0
 
         while index < lines.count {

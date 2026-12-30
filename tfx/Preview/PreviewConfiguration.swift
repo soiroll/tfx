@@ -16,6 +16,20 @@ struct PreviewConfiguration: Equatable {
         case never
     }
 
+    enum QuickPreviewScope: String, Equatable {
+        case auto
+        case active
+        case all
+
+        func coversAllPanes(isEditor: Bool) -> Bool {
+            switch self {
+            case .auto: return !isEditor
+            case .active: return false
+            case .all: return true
+            }
+        }
+    }
+
     enum InfoItem: String, CaseIterable, Equatable {
         case kind, size, dimensions, location, created, modified, accessed, permissions, signature
     }
@@ -24,6 +38,8 @@ struct PreviewConfiguration: Equatable {
     var defaultMode: Mode = .auto
     var extensionModes: [String: Mode] = [:]
     var markdownExternalImages: ExternalImagePolicy = .button
+    var quickPreviewScope: QuickPreviewScope = .auto
+    var hideMetadataWhenRendered = false
 
     static let `default` = PreviewConfiguration()
 
@@ -134,6 +150,18 @@ enum PreviewConfigurationLoader {
                     }
                 } else if key == "default" {
                     configuration.defaultMode = try parseMode(value, line: lineNumber)
+                } else if key == "quickPreviewScope" {
+                    let name = try parseString(value, line: lineNumber)
+                    guard let scope = PreviewConfiguration.QuickPreviewScope(rawValue: name) else {
+                        throw PreviewConfigurationError.invalidQuickPreviewScope(line: lineNumber)
+                    }
+                    configuration.quickPreviewScope = scope
+                } else if key == "hideMetadataWhenRendered" {
+                    switch value {
+                    case "true": configuration.hideMetadataWhenRendered = true
+                    case "false": configuration.hideMetadataWhenRendered = false
+                    default: throw PreviewConfigurationError.invalidBoolean(line: lineNumber)
+                    }
                 }
             case "preview.extensions":
                 let extensionName = PreviewConfiguration.normalizedExtension(try parseKey(key, line: lineNumber))
@@ -218,6 +246,8 @@ enum PreviewConfigurationError: LocalizedError {
     case invalidExtension(line: Int)
     case invalidMode(line: Int)
     case invalidExternalImagePolicy(line: Int)
+    case invalidQuickPreviewScope(line: Int)
+    case invalidBoolean(line: Int)
     case unsupportedVersion(Int)
 
     var errorDescription: String? {
@@ -234,6 +264,10 @@ enum PreviewConfigurationError: LocalizedError {
             return "Invalid preview mode at line \(line). Use \"auto\", \"rendered\", \"text\", or \"none\"."
         case let .invalidExternalImagePolicy(line):
             return "Invalid Markdown external image policy at line \(line). Use \"button\", \"always\", or \"never\"."
+        case let .invalidQuickPreviewScope(line):
+            return "Invalid quick preview scope at line \(line). Use \"auto\", \"active\", or \"all\"."
+        case let .invalidBoolean(line):
+            return "Invalid preview boolean at line \(line). Use true or false."
         case let .unsupportedVersion(version):
             return "Unsupported config version \(version)."
         }
